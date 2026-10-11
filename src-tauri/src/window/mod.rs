@@ -4,8 +4,16 @@
 //! A janela é sem moldura e transparente; o que aparece "atrás" da UI é decidido aqui e
 //! informado ao frontend por [`window_chrome`], que ajusta o CSS (`data-material` / `data-corners`).
 
+pub mod layout;
+
 use serde::Serialize;
-use tauri::{Manager, Runtime, State, WebviewWindow};
+use tauri::webview::WebviewBuilder;
+use tauri::window::WindowBuilder;
+use tauri::{
+    LogicalPosition, LogicalSize, Manager, Runtime, State, WebviewUrl, Window, WindowEvent,
+};
+
+use crate::nav::{self, SHELL_LABEL};
 
 /// Primeiro build do Windows 11, a partir do qual o DWM arredonda os cantos e aceita o Mica.
 const WINDOWS_11_BUILD: u32 = 22_000;
@@ -69,7 +77,7 @@ pub fn choose_corners(build: Option<u32>, material: WindowMaterial) -> WindowCor
 
 /// Aplica o material e devolve o que de fato ficou (cai para sólido se o sistema recusar).
 #[cfg(windows)]
-pub fn apply<R: Runtime>(window: &WebviewWindow<R>) -> WindowChrome {
+pub fn apply<R: Runtime>(window: &Window<R>) -> WindowChrome {
     let build = windows_build();
     let wanted = choose_material(build, transparency_enabled());
     let applied = match wanted {
@@ -92,7 +100,7 @@ pub fn apply<R: Runtime>(window: &WebviewWindow<R>) -> WindowChrome {
 
 /// Fora do Windows não há Mica/Acrylic: fundo sólido e cantos pelo CSS.
 #[cfg(not(windows))]
-pub fn apply<R: Runtime>(_window: &WebviewWindow<R>) -> WindowChrome {
+pub fn apply<R: Runtime>(_window: &Window<R>) -> WindowChrome {
     WindowChrome {
         material: WindowMaterial::Solid,
         corners: WindowCorners::Css,
@@ -130,16 +138,62 @@ fn transparency_enabled() -> bool {
         .map_or(true, |value| value != 0)
 }
 
-/// Aplica o material na janela principal e guarda o resultado no estado do app.
-pub fn setup<R: Runtime>(app: &tauri::App<R>) {
-    let chrome = match app.get_webview_window("main") {
-        Some(window) => apply(&window),
-        None => WindowChrome {
-            material: WindowMaterial::Solid,
-            corners: WindowCorners::Css,
-        },
-    };
-    app.manage(ChromeState(chrome));
+/// Tamanho da área cliente da janela em pixels lógicos.
+fn logical_size<R: Runtime>(window: &Window<R>) -> tauri::Result<LogicalSize<f64>> {
+    Ok(window.inner_size()?.to_logical(window.scale_factor()?))
+}
+
+/// Reposiciona as webviews: `shell` cobre a janela; `content` ocupa o que sobra abaixo da barra.
+pub fn relayout<R: Runtime>(window: &Window<R>) -> tauri::Result<()> {
+    let size = logical_size(window)?;
+    if let Some(shell) = window.get_webview(SHELL_LABEL) {
+        shell.set_position(LogicalPosition::new(0.0, 0.0))?;
+        shell.set_size(size)?;
+    }
+    if let Some(content) = window.get_webview(nav::CONTENT_LABEL) {
+        let rect = layout::content_rect(size.width, size.height);
+        content.set_position(LogicalPosition::new(rect.x, rect.y))?;
+        content.set_size(LogicalSize::new(rect.width, rect.height))?;
+    }
+    Ok(())
+}
+
+/// Cria a janela principal (sem moldura, transparente) com a webview `shell` e a de conteúdo.
+///
+/// No Windows, `add_child` trava se chamado de um comando síncrono; aqui roda no `setup`.
+pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    let window = WindowBuilder::new(app, "main")
+        .title("Kite")
+        .inner_size(1200.0, 780.0)
+        .min_inner_size(720.0, 480.0)
+        .center()
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .build()?;
+
+    app.manage(ChromeState(apply(&window)));
+
+    let size = logical_size(&window)?;
+    window.add_child(
+        WebviewBuilder::new(SHELL_LABEL, WebviewUrl::App("index.html".into())).transparent(true),
+        LogicalPosition::new(0.0, 0.0),
+        size,
+    )?;
+    let rect = layout::content_rect(size.width, size.height);
+    nav::attach_content(&window, rect)?;
+
+    let resized = window.clone();
+    window.on_window_event(move |event| {
+        let layout_changed = matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+        );
+        if layout_changed && let Err(error) = relayout(&resized) {
+            eprintln!("relayout falhou: {error}");
+        }
+    });
+    Ok(())
 }
 
 /// Como a janela foi pintada; a UI chama antes do primeiro render para não piscar.

@@ -12,7 +12,7 @@ Legenda: ⬜ pendente · 🟦 em andamento · ✅ concluída
 ## Fase 1: Navegação básica (MVP)
 | # | Task | Entrega | Status |
 |---|---|---|---|
-| [T02](tasks/T02-webview-navegacao.md) | Webview de conteúdo | Carregar páginas, voltar/avançar/recarregar | ⬜ |
+| [T02](tasks/T02-webview-navegacao.md) | Webview de conteúdo | Carregar páginas, voltar/avançar/recarregar | ✅ |
 | [T03](tasks/T03-abas.md) | Abas | Multi-webview, criar/fechar/trocar, ciclo de vida | ⬜ |
 | [T04](tasks/T04-omnibox.md) | Omnibox | Barra de URL + busca + sugestões | ⬜ |
 

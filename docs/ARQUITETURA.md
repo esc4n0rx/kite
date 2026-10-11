@@ -73,3 +73,19 @@ Tauri 2.12.3 (feature `unstable`) · wry 0.57.0 · Rust 1.98.1 · Node 24.21.0 �
 |---|---|---|
 | 2026-10-11 | Frontend do shell em **Svelte** (não React) | Menor peso/RAM no shell; estilo do PadGaming é Tailwind + tokens CSS, portável. Equivalentes: `bits-ui`, `svelte-sonner` |
 | 2026-10-11 | Estilo visual baseado no PadGaming (ver `docs/DESIGN.md`), paleta própria | Estilo desejado já validado |
+
+## Resultado do spike multi-webview (T02, 2026-10-11): **GO**
+Validado no Windows 11 (WebView2): a janela é criada em Rust (`WindowBuilder`), com a webview `shell` (UI, transparente, cobre a janela inteira) e a `content` (páginas) por cima no retângulo abaixo da barra. `Resized` → `relayout` reposiciona as duas sem flicker perceptível; histórico, título, carregamento e falhas de navegação chegam por eventos.
+
+**Aprendizados / restrições**
+- `add_child` **trava no Windows se chamado em comando síncrono**: criar webviews só no `setup` ou em comandos `async` (vale para as abas na T03).
+- O Tauri não expõe histórico (`CanGoBack`) nem falha de navegação: usamos `webview2-com` (`HistoryChanged`, `NavigationCompleted`) via `with_webview`. Versão fixada: `webview2-com 0.39` + `windows-core 0.62` (as mesmas do `wry 0.57`; **devem acompanhar o wry** ao atualizar). Isso é código só-Windows; macOS (WKWebView) e Linux terão equivalentes depois.
+- A webview de conteúdo **não tem IPC**: a capability vale só para `webviews: ["shell"]`. Revalidar em T08.
+- O duplo clique em `data-tauri-drag-region` já maximiza (script interno do Tauri): não repetir handler (corrigido um bug da T01 em que alternava duas vezes).
+- **Risco para a T04/T09:** a `content` fica **por cima** da `shell`, então popovers/menus/sugestões da UI que passem da barra superior ficam escondidos atrás das páginas. Opções: janela/webview overlay própria para popovers, ou encolher temporariamente a `content`. Decidir na T04 (sugestões do omnibox).
+- Cantos arredondados via CSS (Windows 10 / `data-corners="css"`) não recortam a webview filha; no Windows 11 o DWM recorta tudo. Aceitável: Windows 10 usa cantos retos (acrylic).
+- Página de erro própria usa `NavigateToString` (vira `data:`/`about:blank` no histórico): ao voltar para ela o endereço original se perde. Resolver com protocolo interno (`kite://`) junto com a página de nova aba (T03).
+- Erros de navegação mapeados: DNS, offline, timeout, certificado, conexão perdida (`nav/error_page.rs`, testado).
+- Variável `KITE_START_URL` (só builds de debug) troca a página inicial para testes.
+
+**Ferramenta de teste:** capturas e cliques automatizados via PowerShell exigem `SetProcessDPIAware`, senão as coordenadas saem erradas em telas com escala > 100%.

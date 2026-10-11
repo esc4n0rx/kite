@@ -194,6 +194,19 @@ html[data-corners="css"]:not([data-maximized="true"]) #app {
   --width: 420px;
 }
 
+/* Barra indeterminada de carregamento (só transform: barato). */
+.loading-bar {
+  animation: loading-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes loading-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
 /* Sem deslocamento nem animação longa para quem pediu menos movimento. */
 @media (prefers-reduced-motion: reduce) {
   *,
