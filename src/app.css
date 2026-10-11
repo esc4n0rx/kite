@@ -1,0 +1,207 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+/*
+ * Tokens do design system (docs/DESIGN.md). Valores em variáveis CSS por tema (`data-theme` no
+ * <html>); `@theme inline` os expõe como utilitários do Tailwind (`bg-elevated`, `text-fg-2`...).
+ * Cor só entra por aqui: fora deste arquivo, nada de hex/rgb nos componentes.
+ */
+
+@theme inline {
+  --font-sans: "Inter Variable", "Segoe UI Variable", system-ui, sans-serif;
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-knob: var(--knob);
+
+  --color-window: var(--bg-window);
+  --color-sidebar: var(--bg-sidebar);
+  --color-elevated: var(--bg-elevated);
+  --color-control: var(--bg-control);
+  --color-control-hover: var(--bg-control-hover);
+  --color-separator: var(--separator);
+  --color-overlay: var(--bg-overlay);
+
+  --color-fg: var(--text-primary);
+  --color-fg-2: var(--text-secondary);
+  --color-fg-3: var(--text-tertiary);
+
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+
+  --color-traffic-close: var(--traffic-close);
+  --color-traffic-minimize: var(--traffic-minimize);
+  --color-traffic-maximize: var(--traffic-maximize);
+  --color-traffic-inactive: var(--traffic-inactive);
+  --color-traffic-glyph: var(--traffic-glyph);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+
+  --shadow-card: var(--elev-card);
+  --shadow-popover: var(--elev-popover);
+
+  --text-caption: 11px;
+  --text-body: 13px;
+  --text-subtitle: 15px;
+  --text-title: 20px;
+  --text-hero: 28px;
+}
+
+:root {
+  /* Accent invertido: branco no dark, carvão no light (veja [data-theme="light"]). */
+  --accent: #f5f5f7;
+  --accent-hover: color-mix(in srgb, var(--accent) 82%, black);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --on-accent: #1a1a1c;
+  --knob: #ffffff;
+
+  --traffic-close: #ff5f57;
+  --traffic-minimize: #febc2e;
+  --traffic-maximize: #28c840;
+  --traffic-glyph: rgb(0 0 0 / 0.6);
+
+  --blur: 24px;
+
+  font-size: 13px;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Dark é o padrão (também vale antes de o tema ser aplicado). */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-window: rgb(26 26 28 / 0.72);
+  --bg-window-solid: #1a1a1c;
+  --traffic-inactive: rgb(255 255 255 / 0.18);
+  --bg-sidebar: rgb(38 38 41 / 0.45);
+  --bg-elevated: rgb(52 52 56 / 0.55);
+  --bg-control: rgb(118 118 128 / 0.24);
+  --bg-control-hover: rgb(118 118 128 / 0.36);
+  --bg-overlay: rgb(0 0 0 / 0.4);
+  --separator: rgb(84 84 88 / 0.45);
+
+  --text-primary: rgb(255 255 255 / 0.92);
+  --text-secondary: rgb(235 235 245 / 0.6);
+  --text-tertiary: rgb(235 235 245 / 0.3);
+
+  --success: #30d158;
+  --warning: #ffd60a;
+  --danger: #ff453a;
+  --info: #64d2ff;
+
+  --elev-card: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 8px 24px rgb(0 0 0 / 0.35);
+  --elev-popover: 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --accent: #1d1d1f;
+  --accent-hover: color-mix(in srgb, var(--accent) 82%, white);
+  --on-accent: #ffffff;
+
+  --bg-window: rgb(245 245 247 / 0.78);
+  --bg-window-solid: #f5f5f7;
+  --traffic-inactive: rgb(0 0 0 / 0.14);
+  --bg-sidebar: rgb(232 232 237 / 0.55);
+  --bg-elevated: rgb(255 255 255 / 0.7);
+  --bg-control: rgb(118 118 128 / 0.12);
+  --bg-control-hover: rgb(118 118 128 / 0.2);
+  --bg-overlay: rgb(0 0 0 / 0.25);
+  --separator: rgb(60 60 67 / 0.2);
+
+  --text-primary: rgb(0 0 0 / 0.88);
+  --text-secondary: rgb(60 60 67 / 0.65);
+  --text-tertiary: rgb(60 60 67 / 0.35);
+
+  /* Mais escuras: as do dark não passam em contraste AA sobre fundo claro. */
+  --success: #1f8a3a;
+  --warning: #9a6700;
+  --danger: #d70015;
+  --info: #0071a4;
+
+  --elev-card: 0 1px 0 rgb(255 255 255 / 0.8) inset, 0 8px 24px rgb(0 0 0 / 0.1);
+  --elev-popover: 0 1px 0 rgb(255 255 255 / 0.8) inset, 0 12px 32px rgb(0 0 0 / 0.18);
+}
+
+/*
+ * A janela é transparente: quem pinta é o `#app`. Com Mica/Acrylic ele usa `--bg-window`
+ * (translúcido, deixa o material aparecer); sem eles, o fundo sólido. `data-material` e
+ * `data-corners` vêm do backend (src/lib/windowChrome.ts).
+ */
+html,
+body,
+#app {
+  height: 100%;
+}
+
+html,
+body {
+  background: transparent;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  color: var(--text-primary);
+  user-select: none;
+}
+
+#app {
+  --bg-shell: var(--bg-window-solid);
+  background: var(--bg-shell);
+}
+
+html[data-material="mica"] #app,
+html[data-material="acrylic"] #app {
+  --bg-shell: var(--bg-window);
+}
+
+/* Sem DWM para arredondar (Windows 10 sólido, Linux): o container raiz faz os cantos de 12px. */
+html[data-corners="css"]:not([data-maximized="true"]) #app {
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+
+/* Foco visível, na cor do accent, para quem navega por teclado. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Superfície de vidro (cards, popovers, toasts). */
+@utility glass {
+  background: var(--bg-elevated);
+  box-shadow: var(--elev-card);
+  backdrop-filter: blur(var(--blur)) saturate(1.4);
+}
+
+/* Largura dos toasts (svelte-sonner lê esta variável). */
+[data-sonner-toaster] {
+  --width: 420px;
+}
+
+/* Sem deslocamento nem animação longa para quem pediu menos movimento. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
