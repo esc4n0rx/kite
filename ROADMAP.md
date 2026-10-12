@@ -19,7 +19,7 @@ Legenda: ⬜ pendente · 🟦 em andamento · ✅ concluída
 ## Fase 2: Dados e performance
 | # | Task | Entrega | Status |
 |---|---|---|---|
-| [T05](tasks/T05-persistencia.md) | Persistência | SQLite: histórico, favoritos, configurações, sessão | ⬜ |
+| [T05](tasks/T05-persistencia.md) | Persistência | SQLite: histórico, favoritos, configurações, sessão | ✅ |
 | [T06](tasks/T06-performance-ram.md) | Performance e RAM | Suspensão de abas, benchmarks, orçamento de memória | ⬜ |
 
 ## Fase 3: Recursos essenciais

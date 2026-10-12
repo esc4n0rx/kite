@@ -2,11 +2,11 @@
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { Globe, Layers, Search } from "@lucide/svelte";
+  import { Clock, Globe, Layers, Search, Star } from "@lucide/svelte";
   import { cn } from "$lib/utils";
 
   interface Suggestion {
-    kind: "navigate" | "search" | "tab";
+    kind: "navigate" | "search" | "tab" | "bookmark" | "history";
     title: string;
     detail: string;
   }
@@ -16,7 +16,13 @@
     selected: number;
   }
 
-  const icons = { navigate: Globe, search: Search, tab: Layers };
+  const icons = {
+    navigate: Globe,
+    search: Search,
+    tab: Layers,
+    bookmark: Star,
+    history: Clock,
+  };
 
   let state = $state<PopupState>({ query: "", items: [], selected: 0 });
 

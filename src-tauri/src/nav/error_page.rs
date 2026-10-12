@@ -87,6 +87,7 @@ pub fn html(kind: ErrorKind, url: &str) -> String {
         r#"<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>{title}</title>
 <style>
+@font-face{{font-family:"Inter Variable";font-style:normal;font-display:swap;font-weight:100 900;src:url("http://kite.localhost/assets/inter.woff2") format("woff2")}}
 :root{{color-scheme:dark light;--bg:#1a1a1c;--fg:rgba(255,255,255,.92);--fg2:rgba(235,235,245,.6);--ctl:rgba(118,118,128,.24)}}
 @media (prefers-color-scheme:light){{:root{{--bg:#f5f5f7;--fg:rgba(0,0,0,.88);--fg2:rgba(60,60,67,.65);--ctl:rgba(118,118,128,.12)}}}}
 html,body{{height:100%;margin:0}}

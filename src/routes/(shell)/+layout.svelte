@@ -5,8 +5,10 @@
   import Toolbar from "$lib/components/Toolbar.svelte";
   import Toaster from "$lib/components/Toaster.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
+  import { bookmarks } from "$lib/bookmarks.svelte";
   import { nav } from "$lib/nav.svelte";
-  import { sidebar } from "$lib/sidebar.svelte";
+  import { notice } from "$lib/notice.svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { tabs } from "$lib/tabs.svelte";
   import { windowState } from "$lib/windowState.svelte";
 
@@ -16,7 +18,8 @@
   function onkeydown(event: KeyboardEvent) {
     if (!event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (!/^(t|w|l|k|tab|[1-9])$/.test(key) || (event.shiftKey && !/^(t|tab)$/.test(key))) return;
+    if (!/^(t|w|l|k|d|h|o|tab|[1-9])$/.test(key) || (event.shiftKey && !/^(t|o|tab)$/.test(key)))
+      return;
     event.preventDefault();
     void invoke("shortcut", {
       ctrl: event.ctrlKey,
@@ -27,19 +30,36 @@
   }
 
   onMount(() => {
-    sidebar.init();
     const stopWindow = windowState.watch();
     const stopTabs = tabs.watch();
+    const stopBookmarks = bookmarks.watch();
+    let stopToast: (() => void) | undefined;
+    let disposed = false;
+    void listen<string>("bookmark-toast", ({ payload }) => notice.show(payload)).then((stop) =>
+      disposed ? stop() : (stopToast = stop),
+    );
     return () => {
       stopWindow();
       stopTabs();
+      stopBookmarks();
+      disposed = true;
+      stopToast?.();
     };
   });
 </script>
 
 <svelte:window {onkeydown} />
 
-<div class="flex h-full flex-col">
+<div class="relative flex h-full flex-col">
+  <!-- Aviso temporário na barra de título: o Toaster fica atrás das páginas, este não. -->
+  {#if notice.message}
+    <div
+      role="status"
+      class="pointer-events-none absolute top-1.5 right-3 z-50 max-w-60 truncate rounded-md px-3 py-1.5 text-body text-fg glass"
+    >
+      {notice.message}
+    </div>
+  {/if}
   <TitleBar>
     <Toolbar />
   </TitleBar>

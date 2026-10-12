@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { Lock, LockOpen, ShieldAlert } from "@lucide/svelte";
+  import { Lock, LockOpen, ShieldAlert, Star } from "@lucide/svelte";
+  import { bookmarks } from "$lib/bookmarks.svelte";
   import { nav } from "$lib/nav.svelte";
   import { tabs } from "$lib/tabs.svelte";
   import { urlParts } from "$lib/url";
+  import { cn } from "$lib/utils";
 
   /** Espaço entre o campo e o dropdown. */
   const GAP = 6;
@@ -20,6 +22,8 @@
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
 
   const parts = $derived(urlParts(nav.url));
+  /** Só páginas web viram favorito. */
+  const starred = $derived(bookmarks.has(nav.url));
   /** Fora de edição, o campo mostra o domínio destacado em vez do texto cru. */
   const pretty = $derived(!editing && parts !== null && !nav.error);
 
@@ -41,6 +45,25 @@
       anchor: { x: box.left, y: box.bottom + GAP, width: box.width },
     }).then((n) => (count = n));
   });
+
+  /** Digitou o começo de um domínio já visitado: completa o resto, selecionado (Chrome-like). */
+  async function autocomplete(typed: string) {
+    if (!typed || /[\s/:?#]/.test(typed)) return;
+    const host = await invoke<string | null>("omnibox_complete", { prefix: typed });
+    if (!host || host.length <= typed.length) return;
+    if (!host.toLowerCase().startsWith(typed.toLowerCase())) return;
+    if (draft !== typed) return; // o usuário já digitou mais
+    draft = typed + host.slice(typed.length);
+    await tick();
+    input?.setSelectionRange(typed.length, draft.length);
+  }
+
+  function oninput(event: Event & { currentTarget: HTMLInputElement }) {
+    draft = event.currentTarget.value;
+    selected = 0;
+    // Só ao inserir texto: apagar (Backspace/Delete) não pode ressuscitar a sugestão.
+    if ((event as unknown as InputEvent).inputType?.startsWith("insert")) void autocomplete(draft);
+  }
 
   function onfocus() {
     clearTimeout(blurTimer);
@@ -110,10 +133,7 @@
   <input
     bind:this={input}
     value={editing ? draft : pretty ? "" : nav.url}
-    oninput={(e) => {
-      draft = e.currentTarget.value;
-      selected = 0;
-    }}
+    {oninput}
     {onfocus}
     {onblur}
     {onkeydown}
@@ -150,5 +170,16 @@
       <ShieldAlert class="size-3.5 shrink-0" strokeWidth={2} />
       <span class="truncate">{nav.error}</span>
     </div>
+  {/if}
+  {#if parts && !editing}
+    <button
+      type="button"
+      aria-label={starred ? "Remover dos favoritos" : "Adicionar aos favoritos"}
+      title={starred ? "Remover dos favoritos (Ctrl+D)" : "Adicionar aos favoritos (Ctrl+D)"}
+      onclick={() => void bookmarks.toggle()}
+      class="absolute inset-y-0 right-1 my-auto flex size-5 items-center justify-center rounded-xs text-fg-3 transition-colors hover:text-fg"
+    >
+      <Star class={cn("size-3.5", starred && "fill-current text-warning")} strokeWidth={1.75} />
+    </button>
   {/if}
 </div>

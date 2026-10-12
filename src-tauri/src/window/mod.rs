@@ -7,7 +7,7 @@
 pub mod layout;
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -17,27 +17,29 @@ use tauri::{
     LogicalPosition, LogicalSize, Manager, Runtime, State, WebviewUrl, Window, WindowEvent,
 };
 
-use crate::nav::{self, SHELL_LABEL};
+use crate::nav::SHELL_LABEL;
+use crate::omnibox::{SearchEngine, SearchEngineState};
+use crate::storage::{Db, settings};
 use crate::tabs::{self, TabManager};
 
 /// Largura atual da sidebar (muda quadro a quadro durante a animação). A UI informa o estado
 /// desejado; quem persiste é a T05.
 pub struct SidebarState {
+    collapsed: AtomicBool,
     width: Mutex<f64>,
     /// Cada pedido novo invalida a animação em andamento.
     generation: AtomicU64,
 }
 
-impl Default for SidebarState {
-    fn default() -> Self {
+impl SidebarState {
+    pub fn new(collapsed: bool) -> Self {
         Self {
-            width: Mutex::new(layout::SIDEBAR_WIDTH),
+            collapsed: AtomicBool::new(collapsed),
+            width: Mutex::new(layout::sidebar_width(collapsed)),
             generation: AtomicU64::new(0),
         }
     }
-}
 
-impl SidebarState {
     fn width(&self) -> f64 {
         *self.width.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -51,6 +53,12 @@ impl SidebarState {
 const SIDEBAR_ANIMATION: Duration = Duration::from_millis(200);
 /// Intervalo entre quadros (~120 Hz; o WebView2 aceita menos, e sobra folga).
 const FRAME: Duration = Duration::from_millis(8);
+
+/// A sidebar está colapsada? (a UI pergunta antes do primeiro render, para não piscar)
+#[tauri::command]
+pub fn sidebar_collapsed(state: State<'_, SidebarState>) -> bool {
+    state.collapsed.load(Ordering::Relaxed)
+}
 
 /// Retângulo atual das páginas, considerando o tamanho da janela e a sidebar.
 pub fn current_content_rect<R: Runtime>(window: &Window<R>) -> tauri::Result<layout::Rect> {
@@ -222,11 +230,22 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         LogicalPosition::new(0.0, 0.0),
         size,
     )?;
-    app.manage(SidebarState::default());
-    app.manage(crate::omnibox::SearchEngineState::default());
+    let (collapsed, engine) = app
+        .state::<Db>()
+        .with(|c| {
+            Ok((
+                settings::get_bool(c, settings::SIDEBAR_COLLAPSED)?.unwrap_or(false),
+                settings::get(c, settings::SEARCH_ENGINE)?
+                    .and_then(|id| SearchEngine::from_id(&id))
+                    .unwrap_or_default(),
+            ))
+        })
+        .unwrap_or_default();
+    app.manage(SidebarState::new(collapsed));
+    app.manage(SearchEngineState::new(engine));
     crate::omnibox::popup::attach(&window)?;
     app.manage(TabManager::default());
-    tabs::open_tab(app.handle(), nav::start_url()).map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    tabs::restore_or_open(app.handle()).map_err(|e| tauri::Error::Anyhow(e.into()))?;
 
     let resized = window.clone();
     window.on_window_event(move |event| {
@@ -247,9 +266,14 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
 pub fn set_sidebar_collapsed<R: Runtime>(
     window: Window<R>,
     state: State<'_, SidebarState>,
+    db: State<'_, Db>,
     collapsed: bool,
     animate: bool,
 ) {
+    state.collapsed.store(collapsed, Ordering::Relaxed);
+    if let Err(error) = db.with(|c| settings::set_bool(c, settings::SIDEBAR_COLLAPSED, collapsed)) {
+        eprintln!("não consegui salvar a sidebar: {error}");
+    }
     let target = layout::sidebar_width(collapsed);
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     if !animate {

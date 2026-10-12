@@ -16,32 +16,43 @@ pub fn url() -> Url {
 
 /// Responde às requisições do esquema `kite`.
 pub fn protocol(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let (status, body) = match request.uri().path() {
-        "/newtab" | "/" => (200, PAGE),
-        _ => (404, "Não encontrado"),
-    };
+    match request.uri().path() {
+        "/newtab" | "/" => html_response(200, &super::internal_style::apply(PAGE)),
+        _ => html_response(404, "Não encontrado"),
+    }
+}
+
+/// CSP das páginas internas estáticas: sem rede, sem frames, só estilo e script inline.
+pub(super) const STATIC_CSP: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self'";
+/// CSP da página de histórico: igual, mais `fetch` à própria origem (a API do histórico).
+pub const API_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self'; connect-src 'self'";
+
+/// Resposta HTML de uma página interna estática.
+pub fn html_response(status: u16, body: &str) -> Response<Vec<u8>> {
+    html_response_csp(status, body, STATIC_CSP)
+}
+
+pub fn html_response_csp(status: u16, body: &str, csp: &str) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header(CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(
-            "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
-        )
+        .header("Content-Security-Policy", csp)
+        .header("Cache-Control", "no-store")
         .body(body.as_bytes().to_vec())
         .expect("resposta válida")
 }
 
-const PAGE: &str = r#"<!doctype html>
+pub(super) const PAGE: &str = r#"<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <title>Nova aba</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f5f5f7; --fg: #1d1d1f; --fg2: #6e6e73; --line: #d2d2d7; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #1c1c1e; --fg: #f5f5f7; --fg2: #98989d; --line: #3a3a3c; } }
+  /*__KITE_BASE_CSS__*/
   html, body { height: 100%; margin: 0; }
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
-    background: var(--bg); color: var(--fg); font: 400 13px/1.4 system-ui, "Segoe UI", sans-serif; user-select: none; }
+    user-select: none; }
   #time { font-size: 72px; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
   #date { font-size: 15px; color: var(--fg2); }
   #date::first-letter { text-transform: uppercase; }

@@ -1,28 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 
-const STORAGE_KEY = "kite.sidebar.collapsed";
-
-/** Sidebar fixa (expandida) ou colapsada (só ícones). Preferência local até a T05 (SQLite). */
+/** Sidebar fixa (expandida) ou colapsada (só ícones). O Rust guarda a preferência no SQLite. */
 class Sidebar {
   collapsed = $state(false);
 
-  /** Restaura a preferência e avisa o Rust (que ajusta o tamanho das páginas). */
-  init() {
+  /** Lê a preferência salva; chamado antes do primeiro render (a sidebar já nasce no estado certo). */
+  async load() {
     try {
-      this.collapsed = localStorage.getItem(STORAGE_KEY) === "1";
-    } catch {
-      // Sem storage (janela privada, bloqueio): fica expandida.
+      this.collapsed = await invoke<boolean>("sidebar_collapsed");
+    } catch (error) {
+      console.warn("não consegui ler a preferência da sidebar", error);
     }
-    void invoke("set_sidebar_collapsed", { collapsed: this.collapsed, animate: false });
   }
 
   toggle = () => {
     this.collapsed = !this.collapsed;
-    try {
-      localStorage.setItem(STORAGE_KEY, this.collapsed ? "1" : "0");
-    } catch {
-      // Só não persiste.
-    }
     void invoke("set_sidebar_collapsed", { collapsed: this.collapsed, animate: true });
   };
 }

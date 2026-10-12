@@ -14,6 +14,7 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, Window};
 
 use crate::omnibox;
+use crate::storage::Writer;
 use crate::tabs::{self, INTERNAL_SCHEME, model::TabId};
 use crate::window::layout::Rect;
 
@@ -26,6 +27,8 @@ pub enum NavError {
     NoContent,
     #[error("endereço inválido")]
     BadAddress,
+    #[error("armazenamento: {0}")]
+    Storage(String),
     #[error(transparent)]
     Tauri(#[from] tauri::Error),
 }
@@ -83,10 +86,15 @@ pub fn build_tab_webview<R: Runtime>(
             if !is_allowed(url) {
                 return false;
             }
-            if !is_internal(url.as_str()) {
-                let url = url.to_string();
+            let url = url.to_string();
+            if !is_internal(&url) {
                 tabs::update_tab(&nav_app, id, |t| {
                     t.url = url;
+                    t.error = None;
+                });
+            } else if let Some(shown) = tabs::internal_display_url(&url) {
+                tabs::update_tab(&nav_app, id, |t| {
+                    t.url = shown;
                     t.error = None;
                 });
             }
@@ -95,18 +103,27 @@ pub fn build_tab_webview<R: Runtime>(
         .on_page_load(move |_, payload| {
             let loading = matches!(payload.event(), PageLoadEvent::Started);
             let url = payload.url().to_string();
+            if !loading && !is_internal(&url) {
+                let title = tabs::read_tab(&load_app, id, |t| t.title.clone()).unwrap_or_default();
+                load_app.state::<Writer>().visit(&url, &title);
+            }
             tabs::update_tab(&load_app, id, |t| {
                 t.loading = loading;
                 // Páginas internas do Kite (erro) chegam como `about:blank`: com erro conhecido a
                 // barra mantém o endereço que falhou; sem ele, fica vazia.
                 if !is_internal(&url) {
                     t.url = url;
+                } else if let Some(shown) = tabs::internal_display_url(&url) {
+                    t.url = shown;
                 } else if t.error.is_none() {
                     t.url.clear();
                 }
             });
         })
         .on_document_title_changed(move |_, title| {
+            if let Some(url) = tabs::read_tab(&title_app, id, |t| t.url.clone()) {
+                title_app.state::<Writer>().title(&url, &title);
+            }
             tabs::update_tab(&title_app, id, |t| t.title = title);
         })
         // `target=_blank` / `window.open` abre uma nova aba. Criar webview na thread principal

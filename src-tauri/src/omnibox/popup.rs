@@ -12,13 +12,19 @@
 use serde::{Deserialize, Serialize};
 use tauri::webview::WebviewBuilder;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, Webview, WebviewUrl, Window,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, State, Webview, WebviewUrl,
+    Window,
 };
 
 use super::SearchEngineState;
-use super::suggest::{self, Kind, Suggestion};
+use super::suggest::{self, Kind, Sources, Suggestion};
 use crate::nav::{NavError, SHELL_LABEL};
+use crate::storage::{Db, bookmarks, history};
 use crate::tabs;
+
+/// Quantos itens buscar no banco (sobra para o que a deduplicação descartar).
+const HISTORY_FETCH: usize = 8;
+const BOOKMARKS_FETCH: usize = 8;
 
 pub const OVERLAY_LABEL: &str = "overlay";
 /// Evento para o overlay redesenhar a lista.
@@ -70,7 +76,37 @@ fn hide<R: Runtime>(app: &AppHandle<R>) {
 
 fn suggestions<R: Runtime>(app: &AppHandle<R>, query: &str) -> Vec<Suggestion> {
     let engine = app.state::<SearchEngineState>().get();
-    suggest::build(query, engine, &tabs::list(app))
+    let query = query.trim();
+    let (history, bookmarks) = app
+        .state::<Db>()
+        .with(|c| {
+            Ok((
+                history::search(c, query, HISTORY_FETCH)?,
+                bookmarks::search(c, query, BOOKMARKS_FETCH)?,
+            ))
+        })
+        .unwrap_or_else(|error| {
+            eprintln!("sugestões sem histórico/favoritos: {error}");
+            Default::default()
+        });
+    let tabs = tabs::list(app);
+    suggest::build(
+        query,
+        engine,
+        &Sources {
+            tabs: &tabs,
+            history: &history,
+            bookmarks: &bookmarks,
+        },
+    )
+}
+
+/// Domínio mais visitado que completa o que está sendo digitado (autocomplete inline).
+#[tauri::command]
+pub fn omnibox_complete(db: State<'_, Db>, prefix: String) -> Option<String> {
+    db.with(|c| history::complete_host(c, &prefix))
+        .ok()
+        .flatten()
 }
 
 /// Traz a janela do overlay para a frente e arredonda os cantos (Windows).
@@ -154,7 +190,7 @@ pub fn omnibox_update<R: Runtime>(
 
 /// Executa o item `index` da lista de `query` (Enter no campo ou clique no overlay).
 #[tauri::command]
-pub fn omnibox_accept<R: Runtime>(
+pub async fn omnibox_accept<R: Runtime>(
     app: AppHandle<R>,
     query: String,
     index: usize,

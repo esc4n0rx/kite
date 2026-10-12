@@ -1,19 +1,22 @@
 //! Ganchos do WebView2 que o Tauri não expõe: histórico (voltar/avançar), falhas de navegação,
 //! favicon e atalhos de teclado (a página tem o foco e não tem IPC).
 
-use tauri::{AppHandle, Runtime, Webview};
+use tauri::{AppHandle, Manager, Runtime, Webview};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2, ICoreWebView2_15,
+    COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
+    ICoreWebView2_15,
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, FaviconChangedEventHandler, HistoryChangedEventHandler,
-    NavigationCompletedEventHandler, take_pwstr,
+    AcceleratorKeyPressedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
+    HistoryChangedEventHandler, NavigationCompletedEventHandler,
 };
+use windows::Win32::System::Com::IStream;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
-use windows_core::{BOOL, HSTRING, Interface, PWSTR};
+use windows_core::{BOOL, HSTRING, Interface};
 
 use super::error_page::{self, ErrorKind};
 use crate::shortcuts;
+use crate::storage::{Writer, favicons, history};
 use crate::tabs::{self, model::TabId};
 
 /// Registra os eventos nativos na webview da aba `id`.
@@ -65,10 +68,10 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
             if let Ok(core15) = core.cast::<ICoreWebView2_15>() {
                 let favicon_app = app.clone();
                 let favicon = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
-                    let uri = sender
-                        .and_then(|core| core.cast::<ICoreWebView2_15>().ok())
-                        .and_then(|core| favicon_uri(&core));
-                    tabs::update_tab(&favicon_app, id, |t| t.favicon = uri);
+                    if let Some(core) = sender.and_then(|core| core.cast::<ICoreWebView2_15>().ok())
+                    {
+                        request_favicon(&favicon_app, id, &core);
+                    }
                     Ok(())
                 }));
                 let _ = core15.add_FaviconChanged(&favicon, &mut token);
@@ -125,13 +128,57 @@ unsafe fn history_state(core: &ICoreWebView2) -> (bool, bool) {
     (back.as_bool(), forward.as_bool())
 }
 
-/// URI do favicon da página, se houver.
-unsafe fn favicon_uri(core: &ICoreWebView2_15) -> Option<String> {
-    let mut uri = PWSTR::null();
-    // SAFETY: ponteiro para local válido; `take_pwstr` libera a string alocada pelo WebView2.
-    unsafe { core.FaviconUri(&mut uri).ok()? };
-    let uri = take_pwstr(uri);
-    (!uri.is_empty()).then_some(uri)
+/// Pede o favicon em PNG; ao chegar, vai para a aba (como `data:` URI) e para o cache em disco.
+unsafe fn request_favicon<R: Runtime>(app: &AppHandle<R>, id: TabId, core: &ICoreWebView2_15) {
+    let app = app.clone();
+    let done = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
+        let bytes = result
+            .ok()
+            .and(stream)
+            .and_then(|stream| unsafe { read_stream(&stream) })
+            .filter(|bytes| !bytes.is_empty() && bytes.len() <= favicons::MAX_ENTRY_BYTES);
+        let icon = bytes.map(|data| favicons::Favicon {
+            mime: "image/png".to_owned(),
+            data,
+        });
+        let uri = icon.as_ref().map(favicons::Favicon::data_uri);
+        if let Some(icon) = icon
+            && let Some(host) = tabs::read_tab(&app, id, |t| history::host_key(&t.url)).flatten()
+        {
+            app.state::<Writer>().favicon(host, icon.mime, icon.data);
+        }
+        tabs::update_tab(&app, id, |t| t.favicon = uri);
+        Ok(())
+    }));
+    // SAFETY: `core` é válido neste callback; o handler vive até a conclusão.
+    let _ = unsafe { core.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &done) };
+}
+
+/// Lê o `IStream` inteiro (até um limite, para não alocar à toa com um ícone gigante).
+unsafe fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let mut read = 0u32;
+        // SAFETY: `chunk` e `read` são locais válidos durante a chamada.
+        let hr = unsafe {
+            stream.Read(
+                chunk.as_mut_ptr().cast(),
+                chunk.len() as u32,
+                Some(&mut read),
+            )
+        };
+        if hr.is_err() {
+            return None;
+        }
+        if read == 0 {
+            return Some(out);
+        }
+        out.extend_from_slice(&chunk[..read as usize]);
+        if out.len() > favicons::MAX_ENTRY_BYTES {
+            return None;
+        }
+    }
 }
 
 fn key_down(virtual_key: u16) -> bool {
@@ -143,7 +190,10 @@ fn key_down(virtual_key: u16) -> bool {
 fn key_name(virtual_key: u32) -> Option<&'static str> {
     Some(match virtual_key {
         0x09 => "tab",
+        0x44 => "d",
+        0x48 => "h",
         0x4B => "k",
+        0x4F => "o",
         0x4C => "l",
         0x54 => "t",
         0x57 => "w",

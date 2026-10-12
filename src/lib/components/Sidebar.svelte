@@ -1,16 +1,25 @@
 <script lang="ts">
   import { flip } from "svelte/animate";
+  import { SvelteSet } from "svelte/reactivity";
+  import { invoke } from "@tauri-apps/api/core";
   import {
     Bookmark,
+    ChevronRight,
+    Folder,
+    FolderOpen,
     Download,
     Globe,
+    MoreHorizontal,
+    History,
     PanelLeftClose,
     PanelLeftOpen,
     Plus,
     Settings,
+    Star,
     X,
   } from "@lucide/svelte";
   import type { Component } from "svelte";
+  import { bookmarks, type BarEntry } from "$lib/bookmarks.svelte";
   import { sidebar } from "$lib/sidebar.svelte";
   import { tabs, type Tab } from "$lib/tabs.svelte";
   import { cn } from "$lib/utils";
@@ -22,6 +31,18 @@
 
   let list: HTMLDivElement | undefined = $state();
   let dragging = $state<{ id: number; offset: number } | null>(null);
+
+  /** Pastas da barra abertas (só na sessão; o gerenciador guarda a estrutura). */
+  const openFolders = new SvelteSet<number>();
+
+  function toggleFolder(id: number) {
+    if (!openFolders.delete(id)) openFolders.add(id);
+  }
+
+  /** Mesmo caminho do atalho `Ctrl+H`. */
+  function openHistory() {
+    void invoke("shortcut", { ctrl: true, shift: false, alt: false, key: "h" });
+  }
 
   function tabLabel(tab: Tab) {
     if (tab.title) return tab.title;
@@ -118,6 +139,76 @@
   </h2>
 {/snippet}
 
+{#snippet barEntry(entry: BarEntry, depth: number)}
+  {#if entry.kind === "folder"}
+    {@const open = openFolders.has(entry.id)}
+    <button
+      type="button"
+      title={entry.name}
+      aria-expanded={open}
+      onclick={() => (sidebar.collapsed ? void bookmarks.openManager() : toggleFolder(entry.id))}
+      style:padding-left={`${12 + depth * 14}px`}
+      class="flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md pr-3 text-body text-fg-2 focus-ring transition-colors hover:bg-control hover:text-fg"
+    >
+      {#if open && !sidebar.collapsed}
+        <FolderOpen class="size-4 shrink-0" strokeWidth={1.75} />
+      {:else}
+        <Folder class="size-4 shrink-0" strokeWidth={1.75} />
+      {/if}
+      {@render label(entry.name)}
+      {#if !sidebar.collapsed}
+        <ChevronRight
+          class={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
+          strokeWidth={2}
+        />
+      {/if}
+    </button>
+    {#if open && !sidebar.collapsed}
+      {#each entry.entries as child (child.kind + child.id)}
+        {@render barEntry(child, depth + 1)}
+      {/each}
+      {#if entry.entries.length === 0}
+        <p class="px-3 py-1 text-caption text-fg-3" style:padding-left={`${26 + depth * 14}px`}>
+          Pasta vazia
+        </p>
+      {/if}
+    {/if}
+  {:else}
+    <div
+      role="link"
+      tabindex="0"
+      title={entry.url}
+      onclick={() => void bookmarks.open(entry.id)}
+      onkeydown={(e) => e.key === "Enter" && void bookmarks.open(entry.id)}
+      style:padding-left={`${12 + depth * 14}px`}
+      class="group flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md pr-3 text-body text-fg-2 focus-ring transition-colors hover:bg-control hover:text-fg"
+    >
+      {#if entry.favicon}
+        <img src={entry.favicon} alt="" class="size-4 shrink-0 rounded-xs" draggable="false" />
+      {:else}
+        <Star class="size-4 shrink-0 text-fg-3" strokeWidth={1.75} />
+      {/if}
+      {@render label(entry.title)}
+      <button
+        type="button"
+        aria-label="Remover dos favoritos"
+        title="Remover dos favoritos"
+        tabindex={sidebar.collapsed ? -1 : 0}
+        onclick={(e) => {
+          e.stopPropagation();
+          void bookmarks.remove(entry.id);
+        }}
+        class={cn(
+          "flex size-4 shrink-0 items-center justify-center rounded-xs text-fg-2 transition-opacity hover:bg-control-hover hover:text-fg",
+          sidebar.collapsed ? "pointer-events-none opacity-0" : "opacity-0 group-hover:opacity-100",
+        )}
+      >
+        <X class="size-3" strokeWidth={2} />
+      </button>
+    </div>
+  {/if}
+{/snippet}
+
 <aside
   class={cn(
     "flex shrink-0 flex-col gap-3 overflow-hidden bg-sidebar px-2 pb-2 transition-[width] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)]",
@@ -131,10 +222,37 @@
     sidebar.toggle,
   )}
 
-  <!-- Favoritos: a lista real chega com a persistência (T05). -->
+  <!-- Barra de favoritos (até 10 entradas, com pastas). Clicar no título abre o gerenciador. -->
   <section class="flex flex-col gap-0.5">
-    {@render heading("Favoritos")}
-    {@render action(Bookmark, "Favoritos (em breve)", undefined, true)}
+    <button
+      type="button"
+      onclick={() => void bookmarks.openManager()}
+      title="Gerenciar favoritos (Ctrl+Shift+O)"
+      aria-label="Gerenciar favoritos"
+      class={cn(
+        "group flex h-5 w-full items-center gap-1 rounded-sm px-3 text-left text-caption leading-5 font-medium whitespace-nowrap text-fg-3 transition-colors hover:text-fg",
+        sidebar.collapsed && "pointer-events-none opacity-0",
+      )}
+    >
+      <span>Favoritos</span>
+      <ChevronRight class="size-3 opacity-0 transition-opacity group-hover:opacity-100" />
+    </button>
+    {#if bookmarks.entries.length === 0}
+      {@render action(Bookmark, "Favoritos (Ctrl+D adiciona)", () => void bookmarks.openManager())}
+    {:else}
+      <div class="flex max-h-[34vh] flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
+        {#each bookmarks.entries as entry (entry.kind + entry.id)}
+          {@render barEntry(entry, 0)}
+        {/each}
+        {#if bookmarks.hidden > 0}
+          {@render action(
+            MoreHorizontal,
+            `Ver todos (+${bookmarks.hidden})`,
+            () => void bookmarks.openManager(),
+          )}
+        {/if}
+      </div>
+    {/if}
   </section>
 
   <section class="flex min-h-0 flex-1 flex-col gap-0.5">
@@ -196,6 +314,7 @@
 
   <!-- Atalhos: as páginas de configurações e downloads chegam nas T07/T11. -->
   <footer class="flex flex-col gap-0.5">
+    {@render action(History, "Histórico", openHistory)}
     {@render action(Settings, "Configurações (em breve)", undefined, true)}
     {@render action(Download, "Downloads (em breve)", undefined, true)}
   </footer>

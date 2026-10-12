@@ -49,6 +49,15 @@ pub struct Closed {
     pub empty: bool,
 }
 
+/// Uma aba de sessão salva, para recriar no início.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredTab {
+    pub url: String,
+    pub title: String,
+    pub favicon: Option<String>,
+    pub active: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Tabs {
     tabs: Vec<Tab>,
@@ -72,6 +81,34 @@ impl Tabs {
 
     pub fn index_of(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// Recria as abas de uma sessão salva, na ordem. Só a ativa (a marcada, ou a primeira)
+    /// será carregada: as outras ficam `Suspended`, sem webview, até alguém ativá-las.
+    /// Devolve a aba ativa, ou `None` se a lista veio vazia.
+    pub fn restore(&mut self, saved: Vec<RestoredTab>) -> Option<TabId> {
+        let mut active = None;
+        for saved in saved {
+            self.next_id += 1;
+            let id = self.next_id;
+            if active.is_none() && saved.active {
+                active = Some(id);
+            }
+            self.tabs.push(Tab {
+                id,
+                url: saved.url,
+                title: saved.title,
+                favicon: saved.favicon,
+                state: TabState::Suspended,
+                loading: false,
+                can_go_back: false,
+                can_go_forward: false,
+                error: None,
+            });
+        }
+        let active = active.or_else(|| self.tabs.first().map(|t| t.id))?;
+        self.activate(active);
+        Some(active)
     }
 
     /// Cria uma aba logo à direita da ativa (ou no fim) e a torna ativa.
@@ -318,6 +355,66 @@ mod tests {
         assert_eq!(tabs.nth(5), None);
         assert_eq!(tabs.nth(9), Some(ids[2]));
         assert_eq!(tabs.nth(0), None);
+    }
+
+    fn saved(url: &str, active: bool) -> RestoredTab {
+        RestoredTab {
+            url: url.to_owned(),
+            title: format!("t {url}"),
+            favicon: None,
+            active,
+        }
+    }
+
+    #[test]
+    fn restore_keeps_order_and_loads_only_the_active_tab() {
+        let mut tabs = Tabs::default();
+        let active = tabs
+            .restore(vec![saved("a", false), saved("b", true), saved("c", false)])
+            .unwrap();
+        assert_eq!(tabs.active(), Some(active));
+        let states: Vec<_> = tabs.list().iter().map(|t| t.state).collect();
+        assert_eq!(
+            states,
+            [TabState::Suspended, TabState::Active, TabState::Suspended]
+        );
+        assert_eq!(tabs.list()[1].title, "t b");
+    }
+
+    #[test]
+    fn restore_without_an_active_flag_picks_the_first() {
+        let mut tabs = Tabs::default();
+        let active = tabs
+            .restore(vec![saved("a", false), saved("b", false)])
+            .unwrap();
+        assert_eq!(tabs.index_of(active), Some(0));
+    }
+
+    #[test]
+    fn restore_of_nothing_is_none_and_new_tabs_still_work() {
+        let mut tabs = Tabs::default();
+        assert!(tabs.restore(Vec::new()).is_none());
+        let id = tabs.open("x".into());
+        assert_eq!(tabs.active(), Some(id));
+    }
+
+    #[test]
+    fn restored_tabs_get_unique_ids_and_activating_one_loads_it() {
+        let mut tabs = Tabs::default();
+        tabs.restore(vec![saved("a", true), saved("b", false)]);
+        let b = tabs.list()[1].id;
+        let fresh = tabs.open("c".into());
+        assert!(
+            tabs.list()
+                .iter()
+                .map(|t| t.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == 3
+        );
+        tabs.activate(b);
+        assert_eq!(tabs.get(b).unwrap().state, TabState::Active);
+        assert_eq!(tabs.get(fresh).unwrap().state, TabState::Background);
     }
 
     #[test]

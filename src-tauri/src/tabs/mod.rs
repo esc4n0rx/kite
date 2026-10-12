@@ -7,6 +7,12 @@
 //! Regra de ouro: **nunca segurar o lock do modelo enquanto se mexe numa webview** (as chamadas
 //! esperam a thread principal, que pode estar num callback de evento esperando o mesmo lock).
 
+mod bookmarks_api;
+mod bookmarks_page;
+mod history_api;
+mod history_page;
+mod internal_api;
+mod internal_style;
 pub mod model;
 mod newtab;
 
@@ -17,10 +23,36 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Url, Webview, WebviewUrl};
 
 use crate::nav::{self, NavError, SHELL_LABEL};
 use crate::omnibox;
+use crate::storage::{Db, Writer, favicons, history, now_ms, session, session::SessionTab};
 use crate::window;
-use model::{Tab, TabId, Tabs};
+pub use internal_api::InternalToken;
+use model::{RestoredTab, Tab, TabId, Tabs};
 
-pub use newtab::protocol as newtab_protocol;
+/// Atende o protocolo interno `kite://`: nova aba (estática), página de histórico e a API dela.
+pub fn internal_protocol<R: Runtime>(
+    app: &AppHandle<R>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let token = app.state::<InternalToken>();
+    let db = app.state::<Db>();
+    if let Some(response) = history_api::handle(&db, token.as_str(), &request) {
+        return response;
+    }
+    let notify = || crate::favorites::notify(app);
+    if let Some(response) = bookmarks_api::handle(&db, token.as_str(), &request, &notify) {
+        return response;
+    }
+    match request.uri().path() {
+        internal_style::FONT_PATH => internal_style::font_response(),
+        "/bookmarks" => {
+            newtab::html_response_csp(200, &bookmarks_page::html(token.as_str()), newtab::API_CSP)
+        }
+        "/history" => {
+            newtab::html_response_csp(200, &history_page::html(token.as_str()), newtab::API_CSP)
+        }
+        _ => newtab::protocol(request),
+    }
+}
 
 /// Evento enviado à UI sempre que a lista de abas ou algo nelas muda.
 pub const TABS_EVENT: &str = "tabs-changed";
@@ -76,7 +108,23 @@ fn snapshot<R: Runtime>(app: &AppHandle<R>) -> TabsSnapshot {
 }
 
 fn emit<R: Runtime>(app: &AppHandle<R>) {
-    let _ = app.emit_to(SHELL_LABEL, TABS_EVENT, snapshot(app));
+    let snapshot = snapshot(app);
+    save_session(app, &snapshot);
+    let _ = app.emit_to(SHELL_LABEL, TABS_EVENT, snapshot);
+}
+
+/// Manda o instantâneo das abas ao escritor (que agrupa e grava depois de ~1 s).
+fn save_session<R: Runtime>(app: &AppHandle<R>, snapshot: &TabsSnapshot) {
+    let tabs = snapshot
+        .tabs
+        .iter()
+        .map(|t| SessionTab {
+            url: t.url.clone(),
+            title: t.title.clone(),
+            active: Some(t.id) == snapshot.active,
+        })
+        .collect();
+    app.state::<Writer>().session(tabs);
 }
 
 /// Altera uma aba e avisa a UI. Ignora abas que já não existem (eventos tardios).
@@ -135,8 +183,29 @@ pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Páginas internas servidas pelo protocolo `kite://`. Em `Tab::url` aparecem como
+/// `kite://historico`; o WebView2 no Windows as pede como `http://kite.localhost/...`.
+const INTERNAL_PAGES: [&str; 2] = ["history", "bookmarks"];
+
+/// Endereço a mostrar para uma página interna (`None` = nova aba ou erro: omnibox vazio).
+pub fn internal_display_url(url: &str) -> Option<String> {
+    let path = url
+        .strip_prefix("http://kite.localhost/")
+        .or_else(|| url.strip_prefix("kite://localhost/"))?;
+    let page = path.split(['?', '#', '/']).next().unwrap_or_default();
+    INTERNAL_PAGES
+        .contains(&page)
+        .then(|| format!("{INTERNAL_SCHEME}://{page}"))
+}
+
 /// URL guardada para a página de nova aba: vazia, para o omnibox ficar limpo.
 fn webview_url(url: &str) -> WebviewUrl {
+    if let Some(page) = url.strip_prefix("kite://") {
+        let page = page.trim_start_matches("localhost/");
+        if let Ok(url) = format!("kite://localhost/{page}").parse() {
+            return WebviewUrl::CustomProtocol(url);
+        }
+    }
     match url.parse::<Url>() {
         Ok(url) if !url.as_str().is_empty() => WebviewUrl::External(url),
         _ => WebviewUrl::CustomProtocol(newtab::url()),
@@ -180,8 +249,68 @@ fn resolve_input(input: Option<String>, engine: omnibox::SearchEngine) -> Result
     }
 }
 
+/// Aba restaurada de uma sessão (ou suspensa) não tem webview até ser ativada: cria agora.
+/// Mesma regra de thread de [`open_tab`].
+fn ensure_webview<R: Runtime>(app: &AppHandle<R>, id: TabId) {
+    if app.get_webview(&label(id)).is_some() {
+        return;
+    }
+    let Some(url) = read_tab(app, id, |t| t.url.clone()) else {
+        return;
+    };
+    if let Err(error) = attach_webview(app, id, &url) {
+        eprintln!("não consegui carregar a aba {id}: {error}");
+    }
+}
+
+/// Ícone guardado no cache para o site de `url`, já como `data:` URI.
+fn cached_favicon<R: Runtime>(app: &AppHandle<R>, url: &str) -> Option<String> {
+    let host = history::host_key(url)?;
+    app.state::<Db>()
+        .with(|c| favicons::get(c, &host, now_ms()))
+        .ok()
+        .flatten()
+        .map(|icon| icon.data_uri())
+}
+
+/// No início: restaura a sessão salva (só a aba ativa carrega; as outras esperam ser ativadas)
+/// ou abre uma nova aba. Em debug, `KITE_START_URL` ignora a sessão (testes).
+///
+/// Roda no `setup` (ver o topo do módulo).
+pub fn restore_or_open<R: Runtime>(app: &AppHandle<R>) -> Result<(), NavError> {
+    let start = nav::start_url();
+    if !start.is_empty() {
+        return open_tab(app, start).map(|_| ());
+    }
+    let saved = app
+        .state::<Db>()
+        .with(session::load)
+        .unwrap_or_else(|error| {
+            eprintln!("não consegui ler a sessão: {error}");
+            Vec::new()
+        });
+    let restored = saved
+        .into_iter()
+        .map(|s| RestoredTab {
+            favicon: cached_favicon(app, &s.url),
+            url: s.url,
+            title: s.title,
+            active: s.active,
+        })
+        .collect();
+    let active = app.state::<TabManager>().lock().restore(restored);
+    match active {
+        Some(id) => {
+            ensure_webview(app, id);
+            Ok(())
+        }
+        None => open_blank(app).map(|_| ()),
+    }
+}
+
 pub fn activate<R: Runtime>(app: &AppHandle<R>, id: TabId) {
     if app.state::<TabManager>().lock().activate(id) {
+        ensure_webview(app, id);
         sync_visibility(app);
         focus_active(app);
         emit(app);
@@ -199,16 +328,39 @@ pub fn close<R: Runtime>(app: &AppHandle<R>, id: TabId) {
         eprintln!("não consegui fechar a webview da aba {id}: {error}");
     }
     if closed.empty {
+        // Fechar a última aba encerra o app e a sessão salva fica vazia (não ressuscita a aba).
+        app.state::<Writer>().session(Vec::new());
         if let Some(window) = app.get_window(window::MAIN_LABEL) {
             let _ = window.close();
         }
         return;
+    }
+    if let Some(next) = closed.next_active {
+        ensure_webview(app, next);
     }
     sync_visibility(app);
     if closed.next_active.is_some() {
         focus_active(app);
     }
     emit(app);
+}
+
+/// Abre `url`, ou só ativa a aba que já a mostra (páginas internas como o histórico).
+pub fn open_or_focus<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), NavError> {
+    let existing = app
+        .state::<TabManager>()
+        .lock()
+        .list()
+        .iter()
+        .find(|t| t.url == url)
+        .map(|t| t.id);
+    match existing {
+        Some(id) => {
+            activate(app, id);
+            Ok(())
+        }
+        None => open_tab(app, url.to_owned()).map(|_| ()),
+    }
 }
 
 /// Atalho de `Ctrl+T` e do botão "+".

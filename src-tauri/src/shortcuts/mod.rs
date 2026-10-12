@@ -3,6 +3,7 @@
 
 use tauri::{AppHandle, Emitter, Runtime};
 
+use crate::favorites;
 use crate::nav::SHELL_LABEL;
 use crate::tabs;
 
@@ -19,6 +20,9 @@ pub enum Action {
     /// `1..=9` (9 = última aba).
     GoToTab(usize),
     FocusOmnibox,
+    ToggleBookmark,
+    OpenHistory,
+    OpenBookmarks,
 }
 
 /// `key` em minúsculas: letra, dígito ou `tab`.
@@ -33,6 +37,9 @@ pub fn resolve(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<Action> 
         ("tab", false) => Some(Action::NextTab),
         ("tab", true) => Some(Action::PreviousTab),
         ("l" | "k", false) => Some(Action::FocusOmnibox),
+        ("d", false) => Some(Action::ToggleBookmark),
+        ("h", false) => Some(Action::OpenHistory),
+        ("o", true) => Some(Action::OpenBookmarks),
         (digit, false) => digit
             .parse::<usize>()
             .ok()
@@ -68,6 +75,9 @@ fn perform<R: Runtime>(app: &AppHandle<R>, action: Action) {
             tabs::activate_nth(app, n);
             Ok(())
         }
+        Action::ToggleBookmark => favorites::toggle_active(app).map(|_| ()),
+        Action::OpenHistory => tabs::open_or_focus(app, "kite://history"),
+        Action::OpenBookmarks => tabs::open_or_focus(app, "kite://bookmarks"),
         Action::FocusOmnibox => {
             let _ = app.emit_to(SHELL_LABEL, FOCUS_OMNIBOX_EVENT, ());
             Ok(())
@@ -99,6 +109,18 @@ mod tests {
         assert_eq!(resolve(true, true, false, "tab"), Some(Action::PreviousTab));
         assert_eq!(resolve(true, false, false, "l"), Some(Action::FocusOmnibox));
         assert_eq!(resolve(true, false, false, "k"), Some(Action::FocusOmnibox));
+    }
+
+    #[test]
+    fn bookmark_and_history_shortcuts() {
+        assert_eq!(
+            resolve(true, false, false, "d"),
+            Some(Action::ToggleBookmark)
+        );
+        assert_eq!(resolve(true, false, false, "h"), Some(Action::OpenHistory));
+        assert_eq!(resolve(true, true, false, "d"), None);
+        assert_eq!(resolve(true, true, false, "o"), Some(Action::OpenBookmarks));
+        assert_eq!(resolve(true, false, false, "o"), None);
     }
 
     #[test]
