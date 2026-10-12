@@ -1,4 +1,4 @@
-# T03: Abas 🟦 (implementada, falta validar manualmente)
+# T03: Abas ✅ (concluída em 2026-10-12)
 
 **Depende de:** T02
 
@@ -7,7 +7,7 @@
 - [x] `TabManager`: criar, fechar, ativar, mover, duplicar
 - [x] Uma webview por aba; mostrar só a ativa (mostrar/ocultar ou mover fora da tela)
 - [x] Abas na sidebar: favicon, título truncado, botão fechar, "+" nova aba
-- [~] Arrastar para reordenar (animado, vertical) (implementado, não testado à mão)
+- [x] Arrastar para reordenar (animado, vertical)
 - [x] Atalhos: `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Ctrl+1..9`, `Ctrl+Shift+T` (reabrir)
 - [x] `target=_blank` / `window.open` abre nova aba
 - [x] Pilha de abas fechadas recentemente
@@ -28,5 +28,5 @@ Fechar aba deve destruir a webview (verificar queda de RAM).
 - Atalhos: `AcceleratorKeyPressed` do WebView2 quando a página tem o foco + `keydown` no shell; ambos usam `shortcuts::resolve`.
 - Favicon via `FaviconChanged` (ICoreWebView2_15); CSP do shell liberou `img-src https: http:`.
 
-## Pendente de validação
-Troca <50 ms com 10 abas, queda de RAM/processos ao fechar, `target=_blank`, arrastar para reordenar.
+## Resultado
+Critério de aceite atendido; números em `docs/benchmarks/2026-10-12.md` (10 abas: troca média 0,7 ms, fechar libera webviews e processos, `window.open` abre aba). Autoteste: `KITE_SELFTEST=1 npm run tauri dev` + `scripts/measure-webview2.ps1`.

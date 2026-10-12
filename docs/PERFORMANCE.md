@@ -14,6 +14,8 @@
 - Cenários fixos: (1) vazio, (2) 1 aba em página simples, (3) 10 abas, (4) 10 abas com 8 suspensas.
 - Registrar resultados em `docs/benchmarks/AAAA-MM-DD.md` a cada marco.
 
+- Automático (debug): `KITE_SELFTEST=1 npm run tauri dev` roda o cenário de abas e `scripts/measure-webview2.ps1 -log <log> -out <arquivo>` amostra RAM/processos a cada `MARK:`.
+
 ## Estratégias
 - Shell leve: sem framework pesado, bundle JS < 100 KB.
 - Suspender/descartar abas inativas após N minutos (configurável).

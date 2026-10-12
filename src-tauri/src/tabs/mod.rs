@@ -34,6 +34,12 @@ pub const INTERNAL_SCHEME: &str = "kite";
 pub struct TabManager(Mutex<Tabs>);
 
 impl TabManager {
+    /// Ids na ordem de exibição (usado pelo autoteste).
+    #[cfg(debug_assertions)]
+    pub fn list_ids(&self) -> Vec<TabId> {
+        self.lock().list().iter().map(|t| t.id).collect()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Tabs> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }

@@ -2,6 +2,8 @@ mod downloads;
 mod nav;
 mod omnibox;
 mod privacy;
+#[cfg(debug_assertions)]
+mod selftest;
 mod settings;
 mod shortcuts;
 mod storage;
@@ -18,6 +20,10 @@ pub fn run() {
         })
         .setup(|app| {
             window::setup(app)?;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("KITE_SELFTEST").is_some() {
+                selftest::run(app.handle().clone());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
