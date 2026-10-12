@@ -6,6 +6,10 @@
 
 pub mod layout;
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
@@ -14,6 +18,49 @@ use tauri::{
 };
 
 use crate::nav::{self, SHELL_LABEL};
+use crate::tabs::{self, TabManager};
+
+/// Largura atual da sidebar (muda quadro a quadro durante a animação). A UI informa o estado
+/// desejado; quem persiste é a T05.
+pub struct SidebarState {
+    width: Mutex<f64>,
+    /// Cada pedido novo invalida a animação em andamento.
+    generation: AtomicU64,
+}
+
+impl Default for SidebarState {
+    fn default() -> Self {
+        Self {
+            width: Mutex::new(layout::SIDEBAR_WIDTH),
+            generation: AtomicU64::new(0),
+        }
+    }
+}
+
+impl SidebarState {
+    fn width(&self) -> f64 {
+        *self.width.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_width(&self, width: f64) {
+        *self.width.lock().unwrap_or_else(|e| e.into_inner()) = width;
+    }
+}
+
+/// Duração da animação de colapsar/expandir. A `Sidebar.svelte` usa a mesma (`duration-200`).
+const SIDEBAR_ANIMATION: Duration = Duration::from_millis(200);
+/// Intervalo entre quadros (~120 Hz; o WebView2 aceita menos, e sobra folga).
+const FRAME: Duration = Duration::from_millis(8);
+
+/// Retângulo atual das páginas, considerando o tamanho da janela e a sidebar.
+pub fn current_content_rect<R: Runtime>(window: &Window<R>) -> tauri::Result<layout::Rect> {
+    let size = logical_size(window)?;
+    let sidebar = window.state::<SidebarState>().width();
+    Ok(layout::content_rect(size.width, size.height, sidebar))
+}
+
+/// Label da janela principal.
+pub const MAIN_LABEL: &str = "main";
 
 /// Primeiro build do Windows 11, a partir do qual o DWM arredonda os cantos e aceita o Mica.
 const WINDOWS_11_BUILD: u32 = 22_000;
@@ -143,26 +190,21 @@ fn logical_size<R: Runtime>(window: &Window<R>) -> tauri::Result<LogicalSize<f64
     Ok(window.inner_size()?.to_logical(window.scale_factor()?))
 }
 
-/// Reposiciona as webviews: `shell` cobre a janela; `content` ocupa o que sobra abaixo da barra.
+/// Reposiciona as webviews: `shell` cobre a janela; as abas ocupam o que sobra abaixo da barra.
 pub fn relayout<R: Runtime>(window: &Window<R>) -> tauri::Result<()> {
     let size = logical_size(window)?;
     if let Some(shell) = window.get_webview(SHELL_LABEL) {
         shell.set_position(LogicalPosition::new(0.0, 0.0))?;
         shell.set_size(size)?;
     }
-    if let Some(content) = window.get_webview(nav::CONTENT_LABEL) {
-        let rect = layout::content_rect(size.width, size.height);
-        content.set_position(LogicalPosition::new(rect.x, rect.y))?;
-        content.set_size(LogicalSize::new(rect.width, rect.height))?;
-    }
-    Ok(())
+    tabs::relayout_tabs(window.app_handle(), current_content_rect(window)?)
 }
 
-/// Cria a janela principal (sem moldura, transparente) com a webview `shell` e a de conteúdo.
+/// Cria a janela principal (sem moldura, transparente) com a webview `shell` e a primeira aba.
 ///
 /// No Windows, `add_child` trava se chamado de um comando síncrono; aqui roda no `setup`.
 pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
-    let window = WindowBuilder::new(app, "main")
+    let window = WindowBuilder::new(app, MAIN_LABEL)
         .title("Kite")
         .inner_size(1200.0, 780.0)
         .min_inner_size(720.0, 480.0)
@@ -180,8 +222,9 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         LogicalPosition::new(0.0, 0.0),
         size,
     )?;
-    let rect = layout::content_rect(size.width, size.height);
-    nav::attach_content(&window, rect)?;
+    app.manage(SidebarState::default());
+    app.manage(TabManager::default());
+    tabs::open_tab(app.handle(), nav::start_url()).map_err(|e| tauri::Error::Anyhow(e.into()))?;
 
     let resized = window.clone();
     window.on_window_event(move |event| {
@@ -194,6 +237,53 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         }
     });
     Ok(())
+}
+
+/// A UI colapsou ou expandiu a sidebar. Com `animate`, a página acompanha a largura em
+/// quadros (mesma duração e curva do CSS); sem, vai direto (restauração ao abrir o app).
+#[tauri::command]
+pub fn set_sidebar_collapsed<R: Runtime>(
+    window: Window<R>,
+    state: State<'_, SidebarState>,
+    collapsed: bool,
+    animate: bool,
+) {
+    let target = layout::sidebar_width(collapsed);
+    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    if !animate {
+        state.set_width(target);
+        if let Err(error) = relayout(&window) {
+            eprintln!("relayout falhou: {error}");
+        }
+        return;
+    }
+    let from = state.width();
+    // Thread própria: cada quadro espera a thread principal e o comando não pode bloqueá-la.
+    std::thread::spawn(move || {
+        let state = window.state::<SidebarState>();
+        let start = Instant::now();
+        loop {
+            if state.generation.load(Ordering::SeqCst) != generation {
+                return; // outro pedido assumiu
+            }
+            let t = (start.elapsed().as_secs_f64() / SIDEBAR_ANIMATION.as_secs_f64()).min(1.0);
+            state.set_width(from + (target - from) * layout::ease_out_cubic(t));
+            let result = if t < 1.0 {
+                // Durante o movimento só a aba visível importa; as ocultas ficam para o fim.
+                current_content_rect(&window)
+                    .and_then(|rect| tabs::relayout_active(window.app_handle(), rect))
+            } else {
+                relayout(&window)
+            };
+            if let Err(error) = result {
+                eprintln!("relayout falhou: {error}");
+            }
+            if t >= 1.0 {
+                return;
+            }
+            std::thread::sleep(FRAME);
+        }
+    });
 }
 
 /// Como a janela foi pintada; a UI chama antes do primeiro render para não piscar.

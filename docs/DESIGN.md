@@ -18,7 +18,7 @@
 | Detecção | Rust lê build do Windows e a preferência "efeitos de transparência" no registro; informa a UI (`data-material` = mica/acrylic/solid, `data-corners` = native/css/square no `<html>`) antes do 1º render |
 | Barra de título | 44px, `data-tauri-drag-region`, duplo clique maximiza, semáforo à esquerda |
 | Semáforo | 12px, 8px de espaço; fechar `#ff5f57`, minimizar `#febc2e`, maximizar `#28c840`; ícones só no hover do grupo; **cinza quando a janela perde foco** (volta cor no hover) |
-| Layout Kite | **Abas horizontais no topo** (estilo Safari) na mesma barra do semáforo e omnibox; **barra lateral de atalhos à direita** (estilo Arc), recolhível a só ícones |
+| Layout Kite | Barra de título no topo (semáforo, navegação, omnibox) e **sidebar à esquerda estilo Arc** com abas, favoritos e atalhos; fixa (220px) ou colapsada (56px, só ícones). *Decisão de 2026-10-12, substitui abas horizontais + sidebar à direita.* |
 | Sidebar | 220px translúcida, ou 56px só ícones em janelas estreitas; seleção em "pílula" `accent-soft` que desliza (spring) |
 
 Limitação conhecida: Snap Layouts do Windows 11 não funciona com botões customizados.

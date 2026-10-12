@@ -13,18 +13,29 @@ mod window;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol(tabs::INTERNAL_SCHEME, |_, request| {
+            tabs::newtab_protocol(request)
+        })
         .setup(|app| {
             window::setup(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             window::window_chrome,
+            window::set_sidebar_collapsed,
             nav::navigate,
             nav::go_back,
             nav::go_forward,
             nav::reload,
             nav::stop,
-            nav::nav_state,
+            tabs::tabs_state,
+            tabs::new_tab,
+            tabs::close_tab,
+            tabs::activate_tab,
+            tabs::move_tab,
+            tabs::duplicate_tab,
+            tabs::reopen_closed_tab,
+            shortcuts::shortcut,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

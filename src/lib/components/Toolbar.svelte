@@ -1,7 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { ArrowLeft, ArrowRight, RotateCw, X } from "@lucide/svelte";
   import IconButton from "$lib/components/ui/IconButton.svelte";
   import { nav } from "$lib/nav.svelte";
+  import { tabs } from "$lib/tabs.svelte";
 
   let draft = $state("");
   let editing = $state(false);
@@ -22,6 +25,17 @@
     editing = true;
     queueMicrotask(() => input?.select());
   }
+
+  // Ctrl+L (vindo do Rust quando a página tem o foco).
+  onMount(() => {
+    const unlisten = listen("focus-omnibox", () => input?.focus());
+    return () => void unlisten.then((stop) => stop());
+  });
+
+  // Aba nova (sem endereço): o cursor já cai no omnibox.
+  $effect(() => {
+    if (tabs.activeId !== null && !nav.url && !nav.error) input?.focus();
+  });
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Escape") input?.blur();

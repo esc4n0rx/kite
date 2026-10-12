@@ -1,45 +1,24 @@
-//! Navegação da webview de conteúdo: comandos (ir, voltar, recarregar...) e eventos para a UI.
+//! Navegação das webviews de aba: construção (eventos de página) e comandos (ir, voltar,
+//! recarregar...) sobre a aba ativa.
 //!
-//! A webview `content` carrega páginas remotas e **não tem acesso à IPC do Tauri** (a capability
-//! só vale para `shell`). Tudo que a UI precisa saber da página chega por [`NAV_EVENT`].
+//! As webviews `tab-{id}` carregam páginas remotas e **não têm acesso à IPC do Tauri** (a
+//! capability só vale para `shell`). Tudo que a UI precisa saber da página chega por
+//! [`crate::tabs::TABS_EVENT`].
 
 mod error_page;
 #[cfg(windows)]
 mod webview2;
 
-use std::sync::Mutex;
-
 use serde::Serialize;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
-use tauri::{AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, Window};
+use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, Window};
 
 use crate::omnibox;
+use crate::tabs::{self, INTERNAL_SCHEME, model::TabId};
 use crate::window::layout::Rect;
 
 /// Label da webview com a UI do Kite.
 pub const SHELL_LABEL: &str = "shell";
-/// Label da webview que mostra as páginas.
-pub const CONTENT_LABEL: &str = "content";
-/// Evento enviado à UI sempre que algo da navegação muda.
-pub const NAV_EVENT: &str = "nav-changed";
-/// Página inicial provisória (a T03 traz a página de nova aba).
-const HOME_URL: &str = "https://duckduckgo.com/";
-
-/// Estado de navegação visível para a UI.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct NavSnapshot {
-    pub url: String,
-    pub title: String,
-    pub loading: bool,
-    pub can_go_back: bool,
-    pub can_go_forward: bool,
-    /// Título do erro quando a página falhou (o Kite mostra a própria página de erro).
-    pub error: Option<String>,
-}
-
-/// Último estado conhecido; guardado para a UI consultar ao abrir.
-#[derive(Default)]
-pub struct NavState(pub Mutex<NavSnapshot>);
 
 #[derive(Debug, thiserror::Error)]
 pub enum NavError {
@@ -59,57 +38,56 @@ impl Serialize for NavError {
 
 /// Só `http`, `https` e algumas internas passam; o resto (ex.: `tauri:`, `ipc:`) é bloqueado.
 fn is_allowed(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https" | "about" | "blob" | "data")
+    matches!(
+        url.scheme(),
+        "http" | "https" | "about" | "blob" | "data" | INTERNAL_SCHEME
+    )
 }
 
-/// Aplica a mudança, avisa a UI e devolve o estado resultante.
-fn update<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut NavSnapshot)) -> NavSnapshot {
-    let state = app.state::<NavState>();
-    let snapshot = {
-        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-        change(&mut guard);
-        guard.clone()
-    };
-    let _ = app.emit_to(SHELL_LABEL, NAV_EVENT, snapshot.clone());
-    snapshot
-}
-
-/// Página inicial. Em builds de debug, `KITE_START_URL` troca o destino (útil para testes).
-fn start_url() -> Url {
+/// Página inicial da primeira aba. Em builds de debug, `KITE_START_URL` troca o destino (útil
+/// para testes). Vazio = página de nova aba.
+pub fn start_url() -> String {
     #[cfg(debug_assertions)]
     if let Some(url) = std::env::var("KITE_START_URL")
         .ok()
         .and_then(|value| value.parse::<Url>().ok())
     {
-        return url;
+        return url.to_string();
     }
-    HOME_URL.parse().expect("HOME_URL é uma URL válida")
+    String::new()
 }
 
-/// Páginas internas do Kite (a de erro chega como `about:blank` ou `data:`): não mudam a URL
-/// mostrada na barra nem apagam o estado de erro.
+/// Páginas internas do Kite (erro chega como `about:blank`/`data:`; nova aba pelo esquema
+/// `kite`, que no Windows vira `http://kite.localhost`): não mudam a URL mostrada na barra nem
+/// apagam o estado de erro.
 fn is_internal(url: &str) -> bool {
-    url == "about:blank" || url.starts_with("data:")
+    url == "about:blank"
+        || url.starts_with("data:")
+        || url.starts_with(&format!("{INTERNAL_SCHEME}:"))
+        || url.starts_with("http://kite.localhost")
 }
 
-/// Cria a webview de conteúdo dentro de `window`, no retângulo `rect`.
-pub fn attach_content<R: Runtime>(window: &Window<R>, rect: Rect) -> tauri::Result<()> {
+/// Cria a webview da aba `id` dentro de `window`, no retângulo `rect`.
+pub fn build_tab_webview<R: Runtime>(
+    window: &Window<R>,
+    id: TabId,
+    url: WebviewUrl,
+    rect: Rect,
+) -> tauri::Result<()> {
     let app = window.app_handle().clone();
-    app.manage(NavState::default());
-
-    let home = start_url();
     let (nav_app, load_app, title_app, window_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
 
-    let builder = WebviewBuilder::new(CONTENT_LABEL, WebviewUrl::External(home))
+    let builder = WebviewBuilder::new(tabs::label(id), url)
         .on_navigation(move |url| {
             if !is_allowed(url) {
                 return false;
             }
             if !is_internal(url.as_str()) {
-                update(&nav_app, |s| {
-                    s.url = url.to_string();
-                    s.error = None;
+                let url = url.to_string();
+                tabs::update_tab(&nav_app, id, |t| {
+                    t.url = url;
+                    t.error = None;
                 });
             }
             true
@@ -117,26 +95,30 @@ pub fn attach_content<R: Runtime>(window: &Window<R>, rect: Rect) -> tauri::Resu
         .on_page_load(move |_, payload| {
             let loading = matches!(payload.event(), PageLoadEvent::Started);
             let url = payload.url().to_string();
-            update(&load_app, |s| {
-                s.loading = loading;
+            tabs::update_tab(&load_app, id, |t| {
+                t.loading = loading;
                 // Páginas internas do Kite (erro) chegam como `about:blank`: com erro conhecido a
                 // barra mantém o endereço que falhou; sem ele, fica vazia.
                 if !is_internal(&url) {
-                    s.url = url;
-                } else if s.error.is_none() {
-                    s.url.clear();
+                    t.url = url;
+                } else if t.error.is_none() {
+                    t.url.clear();
                 }
             });
         })
         .on_document_title_changed(move |_, title| {
-            update(&title_app, |s| s.title = title);
+            tabs::update_tab(&title_app, id, |t| t.title = title);
         })
-        // `target=_blank` / `window.open`: por enquanto abre na mesma webview (abas na T03).
+        // `target=_blank` / `window.open` abre uma nova aba. Criar webview na thread principal
+        // trava no Windows, então vai para a thread do runtime assíncrono.
         .on_new_window(move |url, _| {
-            if is_allowed(&url)
-                && let Some(content) = window_app.get_webview(CONTENT_LABEL)
-            {
-                let _ = content.navigate(url);
+            if is_allowed(&url) {
+                let app = window_app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = tabs::open_tab(&app, url.to_string()) {
+                        eprintln!("não consegui abrir a nova aba: {error}");
+                    }
+                });
             }
             NewWindowResponse::Deny
         });
@@ -147,45 +129,37 @@ pub fn attach_content<R: Runtime>(window: &Window<R>, rect: Rect) -> tauri::Resu
         tauri::LogicalSize::new(rect.width, rect.height),
     )?;
     #[cfg(windows)]
-    webview2::attach(&webview, app);
+    webview2::attach(&webview, app, id);
     #[cfg(not(windows))]
     let _ = webview;
     Ok(())
 }
 
-fn content<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::Webview<R>, NavError> {
-    app.get_webview(CONTENT_LABEL).ok_or(NavError::NoContent)
-}
-
-/// Navega para o que foi digitado no omnibox (endereço ou busca).
+/// Navega a aba ativa para o que foi digitado no omnibox (endereço ou busca).
 #[tauri::command]
 pub fn navigate<R: Runtime>(app: AppHandle<R>, input: String) -> Result<(), NavError> {
     let url = omnibox::resolve(&input).ok_or(NavError::BadAddress)?;
-    content(&app)?.navigate(url)?;
+    tabs::active_webview(&app)?.1.navigate(url)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn go_back<R: Runtime>(app: AppHandle<R>) -> Result<(), NavError> {
-    content(&app)?.eval("history.back()")?;
+    tabs::active_webview(&app)?.1.eval("history.back()")?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn go_forward<R: Runtime>(app: AppHandle<R>) -> Result<(), NavError> {
-    content(&app)?.eval("history.forward()")?;
+    tabs::active_webview(&app)?.1.eval("history.forward()")?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn reload<R: Runtime>(app: AppHandle<R>) -> Result<(), NavError> {
-    let webview = content(&app)?;
+    let (id, webview) = tabs::active_webview(&app)?;
     // Na página de erro (`about:blank`) recarregar é tentar o endereço que falhou de novo.
-    let failed = {
-        let state = app.state::<NavState>();
-        let guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-        guard.error.is_some().then(|| guard.url.clone())
-    };
+    let failed = tabs::read_tab(&app, id, |t| t.error.is_some().then(|| t.url.clone())).flatten();
     match failed.and_then(|url| url.parse::<Url>().ok()) {
         Some(url) => webview.navigate(url)?,
         None => webview.reload()?,
@@ -195,14 +169,8 @@ pub fn reload<R: Runtime>(app: AppHandle<R>) -> Result<(), NavError> {
 
 #[tauri::command]
 pub fn stop<R: Runtime>(app: AppHandle<R>) -> Result<(), NavError> {
-    content(&app)?.eval("window.stop()")?;
+    tabs::active_webview(&app)?.1.eval("window.stop()")?;
     Ok(())
-}
-
-/// Último estado de navegação (a UI chama ao montar, antes de ouvir os eventos).
-#[tauri::command]
-pub fn nav_state(state: State<'_, NavState>) -> NavSnapshot {
-    state.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[cfg(test)]
@@ -211,7 +179,12 @@ mod tests {
 
     #[test]
     fn only_web_and_safe_internal_schemes_are_allowed() {
-        for ok in ["https://a.com", "http://a.com", "about:blank"] {
+        for ok in [
+            "https://a.com",
+            "http://a.com",
+            "about:blank",
+            "kite://localhost/newtab",
+        ] {
             assert!(is_allowed(&ok.parse().unwrap()), "{ok}");
         }
         for bad in [
@@ -222,5 +195,18 @@ mod tests {
         ] {
             assert!(!is_allowed(&bad.parse().unwrap()), "{bad}");
         }
+    }
+
+    #[test]
+    fn new_tab_page_is_internal_on_every_platform() {
+        for internal in [
+            "kite://localhost/newtab",
+            "http://kite.localhost/newtab",
+            "about:blank",
+            "data:text/html,x",
+        ] {
+            assert!(is_internal(internal), "{internal}");
+        }
+        assert!(!is_internal("https://example.com/"));
     }
 }

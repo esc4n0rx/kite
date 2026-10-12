@@ -1906,6 +1906,7 @@ dependencies = [
  "thiserror 2.0.21",
  "webview2-com",
  "window-vibrancy 0.6.0",
+ "windows",
  "windows-core",
  "winreg 0.55.0",
 ]

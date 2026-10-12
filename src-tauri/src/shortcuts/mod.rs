@@ -1,1 +1,116 @@
-//! shortcuts
+//! Atalhos de teclado das abas. A UI (`shell`) e o WebView2 (quando a página tem o foco) chegam
+//! aqui com a mesma descrição da tecla; [`resolve`] decide a ação e [`run`] a executa.
+
+use tauri::{AppHandle, Emitter, Runtime};
+
+use crate::nav::SHELL_LABEL;
+use crate::tabs;
+
+/// Evento para a UI focar o omnibox.
+pub const FOCUS_OMNIBOX_EVENT: &str = "focus-omnibox";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    NewTab,
+    CloseTab,
+    ReopenTab,
+    NextTab,
+    PreviousTab,
+    /// `1..=9` (9 = última aba).
+    GoToTab(usize),
+    FocusOmnibox,
+}
+
+/// `key` em minúsculas: letra, dígito ou `tab`.
+pub fn resolve(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<Action> {
+    if !ctrl || alt {
+        return None;
+    }
+    match (key, shift) {
+        ("t", false) => Some(Action::NewTab),
+        ("t", true) => Some(Action::ReopenTab),
+        ("w", false) => Some(Action::CloseTab),
+        ("tab", false) => Some(Action::NextTab),
+        ("tab", true) => Some(Action::PreviousTab),
+        ("l", false) => Some(Action::FocusOmnibox),
+        (digit, false) => digit
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=9).contains(n))
+            .map(Action::GoToTab),
+        _ => None,
+    }
+}
+
+/// Executa fora da thread atual: criar webview na thread principal trava no Windows.
+pub fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { perform(&app, action) });
+}
+
+fn perform<R: Runtime>(app: &AppHandle<R>, action: Action) {
+    let result = match action {
+        Action::NewTab => tabs::open_blank(app).map(|_| ()),
+        Action::ReopenTab => tabs::reopen(app),
+        Action::CloseTab => {
+            tabs::close_active(app);
+            Ok(())
+        }
+        Action::NextTab => {
+            tabs::cycle(app, 1);
+            Ok(())
+        }
+        Action::PreviousTab => {
+            tabs::cycle(app, -1);
+            Ok(())
+        }
+        Action::GoToTab(n) => {
+            tabs::activate_nth(app, n);
+            Ok(())
+        }
+        Action::FocusOmnibox => {
+            let _ = app.emit_to(SHELL_LABEL, FOCUS_OMNIBOX_EVENT, ());
+            Ok(())
+        }
+    };
+    if let Err(error) = result {
+        eprintln!("atalho {action:?} falhou: {error}");
+    }
+}
+
+/// A UI repassa as teclas que recebe quando é ela quem tem o foco.
+#[tauri::command]
+pub fn shortcut<R: Runtime>(app: AppHandle<R>, ctrl: bool, shift: bool, alt: bool, key: String) {
+    if let Some(action) = resolve(ctrl, shift, alt, &key.to_lowercase()) {
+        run(&app, action);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_shortcuts() {
+        assert_eq!(resolve(true, false, false, "t"), Some(Action::NewTab));
+        assert_eq!(resolve(true, true, false, "t"), Some(Action::ReopenTab));
+        assert_eq!(resolve(true, false, false, "w"), Some(Action::CloseTab));
+        assert_eq!(resolve(true, false, false, "tab"), Some(Action::NextTab));
+        assert_eq!(resolve(true, true, false, "tab"), Some(Action::PreviousTab));
+        assert_eq!(resolve(true, false, false, "l"), Some(Action::FocusOmnibox));
+    }
+
+    #[test]
+    fn digits_go_to_tabs() {
+        assert_eq!(resolve(true, false, false, "1"), Some(Action::GoToTab(1)));
+        assert_eq!(resolve(true, false, false, "9"), Some(Action::GoToTab(9)));
+        assert_eq!(resolve(true, false, false, "0"), None);
+    }
+
+    #[test]
+    fn needs_ctrl_and_no_alt() {
+        assert_eq!(resolve(false, false, false, "t"), None);
+        assert_eq!(resolve(true, false, true, "t"), None);
+        assert_eq!(resolve(true, false, false, "x"), None);
+    }
+}
