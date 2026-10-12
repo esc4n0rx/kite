@@ -1,4 +1,6 @@
-//! Autoteste das abas, **só em builds de debug** e só com `KITE_SELFTEST=1`.
+//! Autoteste e benchmarks, **só em builds de debug ou com a feature `bench`** e só com
+//! `KITE_SELFTEST` definida. Com `KITE_SELFTEST_LOG=<arquivo>` as linhas também vão para o arquivo
+//! (release não tem console).
 //!
 //! Percorre o critério de aceite da T03 (10 abas, troca rápida, `window.open`, fechar sem vazar
 //! webviews) e imprime `MARK:<fase>` / `RESULT:<texto>` no stderr. Quem mede RAM e processos é
@@ -31,14 +33,99 @@ fn webview_count<R: Runtime>(app: &AppHandle<R>) -> usize {
         .count()
 }
 
+/// Escreve a linha no stderr e, se `KITE_SELFTEST_LOG` existir, no arquivo.
+fn emit(line: &str) {
+    use std::io::Write;
+    eprintln!("{line}");
+    if let Some(path) = std::env::var_os("KITE_SELFTEST_LOG")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 fn mark(name: &str) {
-    eprintln!("MARK:{name}");
+    emit(&format!("MARK:{name}"));
     // Tempo para o medidor externo amostrar.
     sleep(Duration::from_secs(4));
 }
 
 fn result(text: String) {
-    eprintln!("RESULT:{text}");
+    emit(&format!("RESULT:{text}"));
+}
+
+/// Uma fase do startup, com o tempo desde o início do processo.
+pub fn note_phase(name: &str, elapsed: Duration) {
+    result(format!("fase {name}: {elapsed:?}"));
+}
+
+/// Fim do `setup` (janela, banco e primeira aba criados).
+pub fn note_setup(elapsed: Duration) {
+    result(format!("setup concluído em {elapsed:?}"));
+}
+
+/// Primeira vez que a UI pintou: registra o tempo desde o início do processo.
+pub fn note_shell_ready(elapsed: Duration) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| result(format!("shell pronto em {elapsed:?}")));
+}
+
+/// `KITE_SELFTEST=bench`: os cenários de memória do `docs/PERFORMANCE.md` numa execução só
+/// (vazio, 1 aba em página simples, 10 abas), com um `MARK` por cenário para o medidor externo.
+fn run_bench<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        sleep(Duration::from_secs(8));
+        mark("s1-vazio");
+
+        if let Ok((_, webview)) = tabs::active_webview(&app)
+            && let Ok(url) = "https://example.com/".parse()
+        {
+            let _ = webview.navigate(url);
+        }
+        sleep(Duration::from_secs(8));
+        mark("s2-1-aba");
+
+        for url in SITES {
+            let _ = tabs::open_tab(&app, url.to_owned());
+            sleep(Duration::from_millis(400));
+        }
+        sleep(Duration::from_secs(20));
+        result(format!("abas={}", webview_count(&app)));
+        mark("s3-10-abas");
+
+        // s4: 10 abas com 8 em espera (TrySuspend); a ativa e mais uma ficam acordadas.
+        let ids = app.state::<tabs::TabManager>().list_ids();
+        let sleepers: Vec<_> = ids
+            .iter()
+            .copied()
+            .filter(|id| Some(*id) != app.state::<tabs::TabManager>().active_id())
+            .take(8)
+            .collect();
+        for id in &sleepers {
+            tabs::lifecycle::sleep_tab(&app, *id);
+        }
+        sleep(Duration::from_secs(10));
+        let sleeping = tabs::list(&app)
+            .iter()
+            .filter(|t| format!("{:?}", t.state) == "Sleeping")
+            .count();
+        result(format!("em espera={sleeping} (esperado 8)"));
+        mark("s4-8-em-espera");
+
+        // s5: as mesmas 8 descartadas (webview destruída).
+        for id in &sleepers {
+            tabs::lifecycle::discard_tab(&app, *id);
+        }
+        sleep(Duration::from_secs(8));
+        result(format!("webviews vivas={}", webview_count(&app)));
+        mark("s5-8-descartadas");
+
+        emit("MARK:DONE");
+        app.exit(0);
+    });
 }
 
 /// `KITE_SELFTEST=popup`: abre um site e mostra o dropdown do omnibox por cima dele, para conferir
@@ -435,8 +522,91 @@ fn run_style<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
+/// `KITE_SELFTEST=sleep`: confere o ciclo de vida das abas (dormir, retomar, descartar,
+/// recarregar) e a varredura automática com limites curtos
+/// (`KITE_TAB_SLEEP_SECS`/`KITE_TAB_DISCARD_SECS`/`KITE_TAB_SWEEP_MS`).
+fn run_sleep<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        let state_of = |id| {
+            tabs::list(&app)
+                .into_iter()
+                .find(|t| t.id == id)
+                .map_or_else(|| "nenhuma".to_owned(), |t| format!("{:?}", t.state))
+        };
+        sleep(Duration::from_secs(6));
+        let first = app
+            .state::<tabs::TabManager>()
+            .active_id()
+            .unwrap_or_default();
+        let second = tabs::open_tab(&app, "https://example.com/".to_owned()).unwrap_or_default();
+        let third =
+            tabs::open_tab(&app, "https://www.wikipedia.org/".to_owned()).unwrap_or_default();
+        sleep(Duration::from_secs(8));
+
+        // 1) Dormir e retomar (com o harness sem timers automáticos aqui: chamada direta).
+        tabs::lifecycle::sleep_tab(&app, second);
+        sleep(Duration::from_secs(3));
+        result(format!("dormir: {} (esperado Sleeping)", state_of(second)));
+        tabs::activate(&app, second);
+        sleep(Duration::from_secs(2));
+        result(format!(
+            "retomar ao ativar: {} (esperado Active)",
+            state_of(second)
+        ));
+
+        // 2) A ativa nunca dorme nem é descartada.
+        tabs::lifecycle::sleep_tab(&app, second);
+        tabs::lifecycle::discard_tab(&app, second);
+        sleep(Duration::from_secs(2));
+        result(format!(
+            "a ativa é poupada: {} (esperado Active)",
+            state_of(second)
+        ));
+
+        // 3) Descartar libera a webview; ativar recria e recarrega.
+        let before = webview_count(&app);
+        tabs::lifecycle::discard_tab(&app, third);
+        sleep(Duration::from_secs(2));
+        result(format!(
+            "descartar: {} e webviews {before} -> {} (esperado Suspended e -1)",
+            state_of(third),
+            webview_count(&app)
+        ));
+        tabs::activate(&app, third);
+        sleep(Duration::from_secs(6));
+        let title = tabs::list(&app)
+            .into_iter()
+            .find(|t| t.id == third)
+            .map(|t| t.title);
+        result(format!(
+            "reativar descartada: {} e webviews {} ; título={title:?} (esperado Active, de volta e com título)",
+            state_of(third),
+            webview_count(&app)
+        ));
+
+        // 4) Varredura automática: com limites curtos, as abas ociosas dormem e depois somem.
+        tabs::activate(&app, first);
+        sleep(Duration::from_secs(10));
+        result(format!(
+            "varredura: segunda={} terceira={} (esperado Sleeping ou Suspended)",
+            state_of(second),
+            state_of(third)
+        ));
+        sleep(Duration::from_secs(12));
+        result(format!(
+            "varredura depois: segunda={} terceira={} (esperado Suspended)",
+            state_of(second),
+            state_of(third)
+        ));
+        emit("MARK:sleep-done");
+        app.exit(0);
+    });
+}
+
 pub fn run<R: Runtime>(app: AppHandle<R>) {
     match std::env::var("KITE_SELFTEST").as_deref() {
+        Ok("sleep") => return run_sleep(app),
+        Ok("bench") => return run_bench(app),
         Ok("style") => return run_style(app),
         Ok("bookmarks") => return run_bookmarks(app),
         Ok("history") => return run_history(app),
@@ -502,6 +672,6 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
             webview_count(&app)
         ));
         mark("1-aba-final");
-        eprintln!("MARK:DONE");
+        emit("MARK:DONE");
     });
 }

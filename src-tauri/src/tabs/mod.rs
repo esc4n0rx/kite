@@ -13,6 +13,7 @@ mod history_api;
 mod history_page;
 mod internal_api;
 mod internal_style;
+pub mod lifecycle;
 pub mod model;
 mod newtab;
 
@@ -26,6 +27,7 @@ use crate::omnibox;
 use crate::storage::{Db, Writer, favicons, history, now_ms, session, session::SessionTab};
 use crate::window;
 pub use internal_api::InternalToken;
+pub use lifecycle::{load_timers, start_watcher};
 use model::{RestoredTab, Tab, TabId, Tabs};
 
 /// Atende o protocolo interno `kite://`: nova aba (estática), página de histórico e a API dela.
@@ -66,8 +68,14 @@ pub const INTERNAL_SCHEME: &str = "kite";
 pub struct TabManager(Mutex<Tabs>);
 
 impl TabManager {
+    /// Aba ativa (usado pelo autoteste).
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    pub fn active_id(&self) -> Option<TabId> {
+        self.lock().active()
+    }
+
     /// Ids na ordem de exibição (usado pelo autoteste).
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "bench"))]
     pub fn list_ids(&self) -> Vec<TabId> {
         self.lock().list().iter().map(|t| t.id).collect()
     }
@@ -309,8 +317,12 @@ pub fn restore_or_open<R: Runtime>(app: &AppHandle<R>) -> Result<(), NavError> {
 }
 
 pub fn activate<R: Runtime>(app: &AppHandle<R>, id: TabId) {
+    let was_sleeping = read_tab(app, id, |t| t.state == model::TabState::Sleeping).unwrap_or(false);
     if app.state::<TabManager>().lock().activate(id) {
         ensure_webview(app, id);
+        if was_sleeping {
+            lifecycle::resume_tab(app, id);
+        }
         sync_visibility(app);
         focus_active(app);
         emit(app);

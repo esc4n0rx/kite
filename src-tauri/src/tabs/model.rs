@@ -1,5 +1,8 @@
 //! Modelo das abas: lista ordenada, aba ativa e pilha de fechadas. Lógica pura, sem webviews.
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 
 pub type TabId = u32;
@@ -13,8 +16,10 @@ const CLOSED_LIMIT: usize = 25;
 pub enum TabState {
     Active,
     Background,
-    /// Webview suspensa para poupar RAM (a T06 implementa; o modelo já a representa).
-    #[allow(dead_code)] // criada pela suspensão de abas (T06)
+    /// Webview viva, mas congelada (`TrySuspend`): sem timers/scripts e com a memória reduzida.
+    /// Volta na hora ao ser ativada.
+    Sleeping,
+    /// Descartada: sem webview (só URL e título). Recarrega ao ser ativada.
     Suspended,
 }
 
@@ -58,12 +63,23 @@ pub struct RestoredTab {
     pub active: bool,
 }
 
+/// O que fazer com uma aba ociosa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Idle {
+    /// Congelar a webview (`TrySuspend`).
+    Sleep,
+    /// Destruir a webview, guardando só a URL.
+    Discard,
+}
+
 #[derive(Debug, Default)]
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: Option<TabId>,
     closed: Vec<ClosedTab>,
     next_id: TabId,
+    /// Desde quando cada aba não é a ativa (o relógio da ociosidade).
+    idle_since: HashMap<TabId, Instant>,
 }
 
 impl Tabs {
@@ -106,6 +122,10 @@ impl Tabs {
                 error: None,
             });
         }
+        let now = Instant::now();
+        for tab in &self.tabs {
+            self.idle_since.insert(tab.id, now);
+        }
         let active = active.or_else(|| self.tabs.first().map(|t| t.id))?;
         self.activate(active);
         Some(active)
@@ -146,10 +166,14 @@ impl Tabs {
         if self.get(id).is_none() {
             return false;
         }
+        if let Some(leaving) = self.active.filter(|&previous| previous != id) {
+            self.idle_since.insert(leaving, Instant::now());
+        }
+        self.idle_since.remove(&id);
         for tab in &mut self.tabs {
             tab.state = match (tab.id == id, tab.state) {
                 (true, _) => TabState::Active,
-                (false, TabState::Suspended) => TabState::Suspended,
+                (false, state @ (TabState::Suspended | TabState::Sleeping)) => state,
                 (false, _) => TabState::Background,
             };
         }
@@ -161,6 +185,7 @@ impl Tabs {
     pub fn close(&mut self, id: TabId) -> Option<Closed> {
         let index = self.index_of(id)?;
         let tab = self.tabs.remove(index);
+        self.idle_since.remove(&id);
         if !tab.url.is_empty() {
             self.closed.push(ClosedTab {
                 url: tab.url,
@@ -222,6 +247,60 @@ impl Tabs {
             9 => self.tabs.last().map(|t| t.id),
             n => self.tabs.get(n - 1).map(|t| t.id),
         }
+    }
+
+    /// Recomeça o relógio de ociosidade de `id` (ex.: a aba está tocando áudio).
+    pub fn touch(&mut self, id: TabId, now: Instant) {
+        if self.idle_since.contains_key(&id) {
+            self.idle_since.insert(id, now);
+        }
+    }
+
+    /// Abas ociosas por mais tempo que os limites, e o que fazer com cada uma. Nunca inclui a
+    /// ativa nem as que já foram descartadas; `None` desliga o limite correspondente.
+    /// Descartar tem prioridade: uma aba velha demais vai direto para o descarte.
+    pub fn due(
+        &self,
+        now: Instant,
+        sleep_after: Option<Duration>,
+        discard_after: Option<Duration>,
+    ) -> Vec<(TabId, Idle)> {
+        self.tabs
+            .iter()
+            .filter(|t| Some(t.id) != self.active && t.state != TabState::Suspended)
+            .filter_map(|t| {
+                let idle = now.saturating_duration_since(*self.idle_since.get(&t.id)?);
+                if discard_after.is_some_and(|limit| idle >= limit) {
+                    Some((t.id, Idle::Discard))
+                } else if t.state == TabState::Background
+                    && sleep_after.is_some_and(|limit| idle >= limit)
+                {
+                    Some((t.id, Idle::Sleep))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Descarta a aba: vira `Suspended` e esquece o que só existia na webview (histórico de
+    /// navegação, carregamento, erro). `false` se é a ativa, já está descartada ou não existe.
+    pub fn discard(&mut self, id: TabId) -> bool {
+        if self.active == Some(id) {
+            return false;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return false;
+        };
+        if tab.state == TabState::Suspended {
+            return false;
+        }
+        tab.state = TabState::Suspended;
+        tab.loading = false;
+        tab.can_go_back = false;
+        tab.can_go_forward = false;
+        tab.error = None;
+        true
     }
 
     /// Altera uma aba; `None` se ela já não existe (ex.: evento tardio de uma aba fechada).
@@ -415,6 +494,131 @@ mod tests {
         tabs.activate(b);
         assert_eq!(tabs.get(b).unwrap().state, TabState::Active);
         assert_eq!(tabs.get(fresh).unwrap().state, TabState::Background);
+    }
+
+    fn tabs_idle(n: usize) -> (Tabs, Vec<TabId>, Instant) {
+        let mut tabs = Tabs::default();
+        let ids: Vec<_> = (0..n).map(|i| tabs.open(format!("u{i}"))).collect();
+        (tabs, ids, Instant::now())
+    }
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn nothing_is_due_before_the_limits() {
+        let (tabs, _, base) = tabs_idle(3);
+        assert!(
+            tabs.due(base + 4 * MIN, Some(5 * MIN), Some(30 * MIN))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn idle_background_tabs_sleep_and_the_active_one_never_does() {
+        let (tabs, ids, base) = tabs_idle(3);
+        let due = tabs.due(base + 6 * MIN, Some(5 * MIN), Some(30 * MIN));
+        assert_eq!(due, [(ids[0], Idle::Sleep), (ids[1], Idle::Sleep)]);
+        assert!(due.iter().all(|(id, _)| Some(*id) != tabs.active()));
+    }
+
+    #[test]
+    fn very_old_tabs_go_straight_to_discard() {
+        let (tabs, ids, base) = tabs_idle(2);
+        let due = tabs.due(base + 31 * MIN, Some(5 * MIN), Some(30 * MIN));
+        assert_eq!(due, [(ids[0], Idle::Discard)]);
+    }
+
+    #[test]
+    fn sleeping_tabs_wait_for_the_discard_limit_and_are_not_put_to_sleep_twice() {
+        let (mut tabs, ids, base) = tabs_idle(2);
+        tabs.update(ids[0], |t| t.state = TabState::Sleeping);
+        assert!(
+            tabs.due(base + 10 * MIN, Some(5 * MIN), Some(30 * MIN))
+                .is_empty()
+        );
+        assert_eq!(
+            tabs.due(base + 31 * MIN, Some(5 * MIN), Some(30 * MIN)),
+            [(ids[0], Idle::Discard)]
+        );
+    }
+
+    #[test]
+    fn discarded_tabs_are_never_due_again() {
+        let (mut tabs, ids, base) = tabs_idle(2);
+        assert!(tabs.discard(ids[0]));
+        assert!(
+            tabs.due(base + 99 * MIN, Some(5 * MIN), Some(30 * MIN))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_disabled_limit_never_fires() {
+        let (tabs, _, base) = tabs_idle(2);
+        assert!(tabs.due(base + 99 * MIN, None, None).is_empty());
+        assert_eq!(tabs.due(base + 99 * MIN, Some(5 * MIN), None).len(), 1);
+        assert_eq!(tabs.due(base + 99 * MIN, None, Some(30 * MIN)).len(), 1);
+    }
+
+    #[test]
+    fn the_idle_clock_starts_when_a_tab_stops_being_active() {
+        let (mut tabs, ids, _) = tabs_idle(2);
+        tabs.activate(ids[0]); // ids[1] sai agora
+        let after = Instant::now();
+        let due = tabs.due(after + 6 * MIN, Some(5 * MIN), None);
+        assert_eq!(due, [(ids[1], Idle::Sleep)]);
+        // E a que acabou de voltar a ser ativa não conta mais como ociosa.
+        tabs.activate(ids[1]);
+        assert!(
+            tabs.due(after + 6 * MIN, Some(5 * MIN), None)
+                .iter()
+                .all(|(id, _)| *id != ids[1])
+        );
+    }
+
+    #[test]
+    fn touching_a_tab_postpones_it() {
+        let (mut tabs, ids, base) = tabs_idle(2);
+        tabs.touch(ids[0], base + 10 * MIN);
+        let due = tabs.due(base + 12 * MIN, Some(5 * MIN), None);
+        assert!(due.is_empty(), "tocada há 2 min: {due:?}");
+    }
+
+    #[test]
+    fn discard_refuses_the_active_tab_and_clears_webview_only_state() {
+        let (mut tabs, ids, _) = tabs_idle(2);
+        assert!(!tabs.discard(ids[1]), "a ativa não se descarta");
+        tabs.update(ids[0], |t| {
+            t.can_go_back = true;
+            t.loading = true;
+            t.error = Some("x".into());
+            t.title = "Título".into();
+        });
+        assert!(tabs.discard(ids[0]));
+        let tab = tabs.get(ids[0]).unwrap();
+        assert_eq!(tab.state, TabState::Suspended);
+        assert!(!tab.can_go_back && !tab.loading && tab.error.is_none());
+        assert_eq!(tab.title, "Título", "título e URL ficam");
+        assert!(!tabs.discard(ids[0]), "já descartada");
+        assert!(!tabs.discard(999));
+    }
+
+    #[test]
+    fn sleeping_state_survives_activation_of_others() {
+        let (mut tabs, ids, _) = tabs_idle(2);
+        tabs.update(ids[0], |t| t.state = TabState::Sleeping);
+        tabs.activate(ids[1]);
+        assert_eq!(tabs.get(ids[0]).unwrap().state, TabState::Sleeping);
+        tabs.activate(ids[0]);
+        assert_eq!(tabs.get(ids[0]).unwrap().state, TabState::Active);
+    }
+
+    #[test]
+    fn closing_forgets_the_idle_clock() {
+        let (mut tabs, ids, base) = tabs_idle(3);
+        tabs.close(ids[0]);
+        let due = tabs.due(base + 31 * MIN, Some(5 * MIN), Some(30 * MIN));
+        assert!(due.iter().all(|(id, _)| *id != ids[0]));
     }
 
     #[test]

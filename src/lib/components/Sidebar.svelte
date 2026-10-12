@@ -44,6 +44,16 @@
     void invoke("shortcut", { ctrl: true, shift: false, alt: false, key: "h" });
   }
 
+  /** Aba em segundo plano congelada ou descartada: aparece esmaecida, com a explicação no tooltip. */
+  const resting = (tab: Tab) => tab.state === "sleeping" || tab.state === "suspended";
+
+  function tabHint(tab: Tab) {
+    const base = tabLabel(tab);
+    if (tab.state === "sleeping") return `${base} · em espera (retoma na hora)`;
+    if (tab.state === "suspended") return `${base} · descartada (recarrega ao abrir)`;
+    return base;
+  }
+
   function tabLabel(tab: Tab) {
     if (tab.title) return tab.title;
     try {
@@ -272,7 +282,7 @@
           role="tab"
           tabindex="0"
           aria-selected={active}
-          title={tabLabel(tab)}
+          title={tabHint(tab)}
           onpointerdown={(e) => onpointerdown(e, tab)}
           onauxclick={(e) => onauxclick(e, tab)}
           onkeydown={(e) => (e.key === "Enter" || e.key === " ") && void tabs.activate(tab.id)}
@@ -280,6 +290,7 @@
           class={cn(
             "group relative flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md px-3 text-body focus-ring transition-colors",
             active ? "bg-control-hover text-fg" : "text-fg-2 hover:bg-control",
+            resting(tab) && "opacity-55",
             dragging?.id === tab.id && "z-10 shadow-card",
           )}
         >

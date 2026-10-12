@@ -20,7 +20,7 @@ Legenda: ⬜ pendente · 🟦 em andamento · ✅ concluída
 | # | Task | Entrega | Status |
 |---|---|---|---|
 | [T05](tasks/T05-persistencia.md) | Persistência | SQLite: histórico, favoritos, configurações, sessão | ✅ |
-| [T06](tasks/T06-performance-ram.md) | Performance e RAM | Suspensão de abas, benchmarks, orçamento de memória | ⬜ |
+| [T06](tasks/T06-performance-ram.md) | Performance e RAM | Suspensão de abas, benchmarks, orçamento de memória | ✅ |
 
 ## Fase 3: Recursos essenciais
 | # | Task | Entrega | Status |

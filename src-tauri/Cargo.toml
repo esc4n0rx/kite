@@ -41,9 +41,17 @@ windows = { version = "0.62", features = [
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[features]
+# Harness de medição (autoteste + variáveis KITE_*) compilado em release só para benchmarks;
+# nunca ligado no produto final. Ver `scripts/bench.ps1`.
+bench = []
+
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = 3
+# "s" em vez de 3: binário 27% menor (4,9 vs 6,8 MB) sem diferença mensurável nas operações do app
+# (SQLite, busca no histórico: 4,0-4,8 ms nos dois). O custo de CPU real está nos processos do
+# WebView2, não aqui. Medido em docs/benchmarks/2026-10-12-t06.md.
+opt-level = "s"
 panic = "abort"
 strip = true

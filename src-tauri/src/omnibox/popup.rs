@@ -57,7 +57,10 @@ struct PopupState {
 /// Cria o overlay (escondido). Deve rodar no `setup` (ver `tabs`: `add_child` trava fora dele).
 pub fn attach<R: Runtime>(window: &Window<R>) -> tauri::Result<()> {
     let overlay = window.add_child(
-        WebviewBuilder::new(OVERLAY_LABEL, WebviewUrl::App("overlay".into())),
+        crate::with_webview_args(WebviewBuilder::new(
+            OVERLAY_LABEL,
+            WebviewUrl::App("overlay".into()),
+        )),
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(1.0, 1.0),
     )?;

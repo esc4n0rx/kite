@@ -98,9 +98,9 @@ pub fn setup<R: tauri::Runtime>(app: &tauri::App<R>) {
     use tauri::Manager;
 
     let dir = {
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "bench"))]
         let custom = std::env::var_os("KITE_DATA_DIR").map(std::path::PathBuf::from);
-        #[cfg(not(debug_assertions))]
+        #[cfg(not(any(debug_assertions, feature = "bench")))]
         let custom: Option<std::path::PathBuf> = None;
         custom.or_else(|| app.path().app_data_dir().ok())
     };

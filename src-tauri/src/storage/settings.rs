@@ -6,6 +6,9 @@ use super::Result;
 
 pub const SIDEBAR_COLLAPSED: &str = "sidebar.collapsed";
 pub const SEARCH_ENGINE: &str = "search.engine";
+/// Minutos de ociosidade até a aba dormir / ser descartada (`0` = desligado).
+pub const TAB_SLEEP_MINUTES: &str = "tabs.sleep_minutes";
+pub const TAB_DISCARD_MINUTES: &str = "tabs.discard_minutes";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn

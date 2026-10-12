@@ -221,15 +221,21 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .transparent(true)
         .shadow(true)
         .build()?;
+    crate::startup_phase("janela criada");
 
     app.manage(ChromeState(apply(&window)));
+    crate::startup_phase("material aplicado");
 
     let size = logical_size(&window)?;
     window.add_child(
-        WebviewBuilder::new(SHELL_LABEL, WebviewUrl::App("index.html".into())).transparent(true),
+        crate::with_webview_args(
+            WebviewBuilder::new(SHELL_LABEL, WebviewUrl::App("index.html".into()))
+                .transparent(true),
+        ),
         LogicalPosition::new(0.0, 0.0),
         size,
     )?;
+    crate::startup_phase("webview shell criada");
     let (collapsed, engine) = app
         .state::<Db>()
         .with(|c| {
@@ -243,9 +249,25 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .unwrap_or_default();
     app.manage(SidebarState::new(collapsed));
     app.manage(SearchEngineState::new(engine));
-    crate::omnibox::popup::attach(&window)?;
     app.manage(TabManager::default());
-    tabs::restore_or_open(app.handle()).map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    app.manage(tabs::load_timers(&app.state::<Db>()));
+    tabs::start_watcher(app.handle().clone());
+
+    // A UI do shell só consegue pintar quando a thread principal fica livre. A primeira aba e o
+    // overlay (cada webview custa dezenas a centenas de ms) são criados logo depois, numa thread
+    // própria: `add_child` só trava se chamado da principal (ver `tabs`).
+    let handle = app.handle().clone();
+    let overlay_window = window.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = tabs::restore_or_open(&handle) {
+            eprintln!("não consegui abrir a primeira aba: {error}");
+        }
+        crate::startup_phase("primeira aba criada");
+        if let Err(error) = crate::omnibox::popup::attach(&overlay_window) {
+            eprintln!("não consegui criar o overlay: {error}");
+        }
+        crate::startup_phase("overlay criado");
+    });
 
     let resized = window.clone();
     window.on_window_event(move |event| {

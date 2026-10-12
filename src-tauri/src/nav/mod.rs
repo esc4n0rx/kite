@@ -7,7 +7,7 @@
 
 mod error_page;
 #[cfg(windows)]
-mod webview2;
+pub(crate) mod webview2;
 
 use serde::Serialize;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
@@ -50,7 +50,7 @@ fn is_allowed(url: &Url) -> bool {
 /// Página inicial da primeira aba. Em builds de debug, `KITE_START_URL` troca o destino (útil
 /// para testes). Vazio = página de nova aba.
 pub fn start_url() -> String {
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "bench"))]
     if let Some(url) = std::env::var("KITE_START_URL")
         .ok()
         .and_then(|value| value.parse::<Url>().ok())
@@ -81,7 +81,7 @@ pub fn build_tab_webview<R: Runtime>(
     let (nav_app, load_app, title_app, window_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
 
-    let builder = WebviewBuilder::new(tabs::label(id), url)
+    let builder = crate::with_webview_args(WebviewBuilder::new(tabs::label(id), url))
         .on_navigation(move |url| {
             if !is_allowed(url) {
                 return false;

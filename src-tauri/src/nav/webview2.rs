@@ -4,11 +4,11 @@
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
-    ICoreWebView2_15,
+    ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_15,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
-    HistoryChangedEventHandler, NavigationCompletedEventHandler,
+    HistoryChangedEventHandler, NavigationCompletedEventHandler, TrySuspendCompletedHandler,
 };
 use windows::Win32::System::Com::IStream;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
@@ -225,4 +225,87 @@ fn show_error<R: Runtime>(app: &AppHandle<R>, id: TabId, core: &ICoreWebView2, k
     unsafe {
         let _ = core.NavigateToString(&HSTRING::from(page));
     }
+}
+
+/// Congela a webview (`TrySuspend`). `done(true)` quando o WebView2 confirma; `done(false)` se
+/// recusa (ex.: a webview está visível) ou se algo falha antes. Roda na thread da UI.
+pub fn try_suspend<R: Runtime>(webview: &Webview<R>, done: impl FnOnce(bool) + Send + 'static) {
+    use std::sync::{Arc, Mutex};
+
+    // `done` pode ser chamado pelo handler ou, se o pedido nem partir, por aqui: só uma vez.
+    let done = Arc::new(Mutex::new(Some(done)));
+    let finish = move |ok: bool| {
+        if let Some(done) = done.lock().ok().and_then(|mut slot| slot.take()) {
+            done(ok);
+        }
+    };
+    let result = webview.with_webview({
+        let finish = finish.clone();
+        move |platform| {
+            // SAFETY: roda na thread da UI com o controller vivo; o handler só chama `finish`.
+            unsafe {
+                let Ok(core) = platform
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.cast::<ICoreWebView2_3>())
+                else {
+                    finish(false);
+                    return;
+                };
+                let on_done = finish.clone();
+                let handler = TrySuspendCompletedHandler::create(Box::new(move |result, ok| {
+                    on_done(result.is_ok() && ok);
+                    Ok(())
+                }));
+                if core.TrySuspend(&handler).is_err() {
+                    finish(false);
+                }
+            }
+        }
+    });
+    if result.is_err() {
+        finish(false);
+    }
+}
+
+/// Descongela a webview (a webview também retoma sozinha ao ficar visível).
+pub fn resume<R: Runtime>(webview: &Webview<R>) {
+    let _ = webview.with_webview(|platform| {
+        // SAFETY: roda na thread da UI com o controller vivo.
+        unsafe {
+            if let Ok(core) = platform
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_3>())
+            {
+                let _ = core.Resume();
+            }
+        }
+    });
+}
+
+/// A página está tocando áudio? Bloqueia até 500 ms pela resposta da thread da UI; na dúvida
+/// (sem resposta) devolve `true`: melhor não congelar do que cortar um som.
+pub fn is_playing_audio<R: Runtime>(webview: &Webview<R>) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let sent = webview.with_webview(move |platform| {
+        // SAFETY: roda na thread da UI com o controller vivo; ponteiro para local válido.
+        let playing = unsafe {
+            platform
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_8>())
+                .ok()
+                .map(|core| {
+                    let mut playing = BOOL(0);
+                    let _ = core.IsDocumentPlayingAudio(&mut playing);
+                    playing.as_bool()
+                })
+        };
+        let _ = tx.send(playing.unwrap_or(false));
+    });
+    sent.is_err()
+        || rx
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .unwrap_or(true)
 }

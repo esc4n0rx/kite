@@ -3,7 +3,7 @@ mod favorites;
 mod nav;
 mod omnibox;
 mod privacy;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "bench"))]
 mod selftest;
 mod settings;
 mod shortcuts;
@@ -12,12 +12,66 @@ mod tabs;
 mod updater;
 mod window;
 
+use std::sync::OnceLock;
+use std::time::Instant;
+
 use tauri::Manager;
+
+/// Início do processo (aproximado: entrada de `run`), para medir o startup.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// Argumentos padrão do wry para o WebView2 (repetidos porque `additional_browser_args` os
+/// substitui por inteiro).
+#[cfg(any(debug_assertions, feature = "bench"))]
+const DEFAULT_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// Flags extras do WebView2 para **experimentos de medição** (`KITE_WEBVIEW_ARGS`). Têm de ser
+/// as mesmas em todas as webviews (elas dividem o mesmo ambiente). No produto final não há
+/// leitura de variável: só flags medidas e escolhidas ficam fixas no código.
+pub(crate) fn webview_args() -> Option<String> {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    {
+        let extra = std::env::var("KITE_WEBVIEW_ARGS").ok()?;
+        let extra = extra.trim();
+        (!extra.is_empty()).then(|| format!("{DEFAULT_WEBVIEW_ARGS} {extra}"))
+    }
+    #[cfg(not(any(debug_assertions, feature = "bench")))]
+    None
+}
+
+/// Aplica [`webview_args`] a um builder de webview.
+pub(crate) fn with_webview_args<R: tauri::Runtime>(
+    builder: tauri::webview::WebviewBuilder<R>,
+) -> tauri::webview::WebviewBuilder<R> {
+    match webview_args() {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    }
+}
+
+/// Marca uma fase do startup (só o harness de medição registra; no produto é um no-op).
+pub(crate) fn startup_phase(name: &str) {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    if let Some(started) = STARTED.get() {
+        selftest::note_phase(name, started.elapsed());
+    }
+    #[cfg(not(any(debug_assertions, feature = "bench")))]
+    let _ = name;
+}
+
+/// A UI avisa depois do primeiro quadro pintado: "janela utilizável". Só o harness de medição
+/// registra o tempo.
+#[tauri::command]
+fn shell_ready() {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    if let Some(started) = STARTED.get() {
+        selftest::note_shell_ready(started.elapsed());
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(debug_assertions)]
-    let started = std::time::Instant::now();
+    let _ = STARTED.set(Instant::now());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol(tabs::INTERNAL_SCHEME, |ctx, request| {
@@ -25,11 +79,14 @@ pub fn run() {
         })
         .setup(move |app| {
             storage::setup(app);
+            startup_phase("banco aberto");
             app.manage(tabs::InternalToken::generate());
             window::setup(app)?;
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "bench"))]
             if std::env::var_os("KITE_SELFTEST").is_some() {
-                eprintln!("RESULT:setup concluído em {:?}", started.elapsed());
+                if let Some(started) = STARTED.get() {
+                    selftest::note_setup(started.elapsed());
+                }
                 selftest::run(app.handle().clone());
             }
             Ok(())
@@ -56,6 +113,9 @@ pub fn run() {
             tabs::move_tab,
             tabs::duplicate_tab,
             tabs::reopen_closed_tab,
+            shell_ready,
+            tabs::lifecycle::tab_timers,
+            tabs::lifecycle::set_tab_timers,
             storage::clear_browsing_data,
             storage::forget_visit,
             favorites::bookmarks_bar,

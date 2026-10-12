@@ -30,6 +30,8 @@
   }
 
   onMount(() => {
+    // Dois quadros depois da montagem a UI já foi pintada: marca "janela utilizável" (medição).
+    requestAnimationFrame(() => requestAnimationFrame(() => void invoke("shell_ready")));
     const stopWindow = windowState.watch();
     const stopTabs = tabs.watch();
     const stopBookmarks = bookmarks.watch();

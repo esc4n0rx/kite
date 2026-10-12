@@ -6,7 +6,8 @@ export interface Tab {
   url: string;
   title: string;
   favicon: string | null;
-  state: "active" | "background" | "suspended";
+  /** `sleeping`: webview congelada; `suspended`: descartada (recarrega ao ativar). */
+  state: "active" | "background" | "sleeping" | "suspended";
   loading: boolean;
   can_go_back: boolean;
   can_go_forward: boolean;
