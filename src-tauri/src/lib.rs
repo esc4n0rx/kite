@@ -29,6 +29,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             window::window_chrome,
             window::set_sidebar_collapsed,
+            omnibox::popup::omnibox_update,
+            omnibox::popup::omnibox_accept,
+            omnibox::popup::omnibox_dismiss,
+            omnibox::engine::search_engines,
+            omnibox::engine::set_search_engine,
             nav::navigate,
             nav::go_back,
             nav::go_forward,

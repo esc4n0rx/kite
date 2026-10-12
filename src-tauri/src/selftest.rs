@@ -41,7 +41,38 @@ fn result(text: String) {
     eprintln!("RESULT:{text}");
 }
 
+/// `KITE_SELFTEST=popup`: abre um site e mostra o dropdown do omnibox por cima dele, para conferir
+/// (por captura de tela) a ordem das janelas e os cantos do overlay.
+fn run_popup<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        sleep(Duration::from_secs(6));
+        let _ = tabs::open_tab(&app, "https://github.com/".to_owned());
+        sleep(Duration::from_secs(10));
+        let Some(window) = app.get_window("main") else {
+            return;
+        };
+        let anchor = crate::omnibox::popup::Anchor {
+            x: 400.0,
+            y: 40.0,
+            width: 560.0,
+        };
+        let shown = crate::omnibox::popup::omnibox_update(
+            app.clone(),
+            window,
+            "git".to_owned(),
+            1,
+            anchor,
+        );
+        result(format!("popup: {shown:?}"));
+        eprintln!("MARK:popup-shown");
+        sleep(Duration::from_secs(90));
+    });
+}
+
 pub fn run<R: Runtime>(app: AppHandle<R>) {
+    if std::env::var("KITE_SELFTEST").as_deref() == Ok("popup") {
+        return run_popup(app);
+    }
     std::thread::spawn(move || {
         sleep(Duration::from_secs(8));
         mark("baseline-1-aba");

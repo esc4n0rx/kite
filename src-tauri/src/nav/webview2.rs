@@ -143,6 +143,7 @@ fn key_down(virtual_key: u16) -> bool {
 fn key_name(virtual_key: u32) -> Option<&'static str> {
     Some(match virtual_key {
         0x09 => "tab",
+        0x4B => "k",
         0x4C => "l",
         0x54 => "t",
         0x57 => "w",

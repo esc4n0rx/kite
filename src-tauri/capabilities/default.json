@@ -11,6 +11,7 @@
     "opener:default"
   ],
   "webviews": [
-    "shell"
+    "shell",
+    "overlay"
   ]
 }

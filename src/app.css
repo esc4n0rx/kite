@@ -17,6 +17,7 @@
   --color-knob: var(--knob);
 
   --color-window: var(--bg-window);
+  --color-window-solid: var(--bg-window-solid);
   --color-sidebar: var(--bg-sidebar);
   --color-elevated: var(--bg-elevated);
   --color-control: var(--bg-control);

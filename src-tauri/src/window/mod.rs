@@ -223,6 +223,8 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         size,
     )?;
     app.manage(SidebarState::default());
+    app.manage(crate::omnibox::SearchEngineState::default());
+    crate::omnibox::popup::attach(&window)?;
     app.manage(TabManager::default());
     tabs::open_tab(app.handle(), nav::start_url()).map_err(|e| tauri::Error::Anyhow(e.into()))?;
 

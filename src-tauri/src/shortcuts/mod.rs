@@ -32,7 +32,7 @@ pub fn resolve(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<Action> 
         ("w", false) => Some(Action::CloseTab),
         ("tab", false) => Some(Action::NextTab),
         ("tab", true) => Some(Action::PreviousTab),
-        ("l", false) => Some(Action::FocusOmnibox),
+        ("l" | "k", false) => Some(Action::FocusOmnibox),
         (digit, false) => digit
             .parse::<usize>()
             .ok()
@@ -98,6 +98,7 @@ mod tests {
         assert_eq!(resolve(true, false, false, "tab"), Some(Action::NextTab));
         assert_eq!(resolve(true, true, false, "tab"), Some(Action::PreviousTab));
         assert_eq!(resolve(true, false, false, "l"), Some(Action::FocusOmnibox));
+        assert_eq!(resolve(true, false, false, "k"), Some(Action::FocusOmnibox));
     }
 
     #[test]

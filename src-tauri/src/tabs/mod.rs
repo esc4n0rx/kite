@@ -61,6 +61,11 @@ pub fn id_from_label(label: &str) -> Option<TabId> {
     label.strip_prefix(TAB_PREFIX)?.parse().ok()
 }
 
+/// Cópia da lista de abas, na ordem de exibição.
+pub fn list<R: Runtime>(app: &AppHandle<R>) -> Vec<Tab> {
+    app.state::<TabManager>().lock().list().to_vec()
+}
+
 fn snapshot<R: Runtime>(app: &AppHandle<R>) -> TabsSnapshot {
     let tabs = app.state::<TabManager>();
     let guard = tabs.lock();
@@ -124,7 +129,7 @@ fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-fn focus_active<R: Runtime>(app: &AppHandle<R>) {
+pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
     if let Ok((_, webview)) = active_webview(app) {
         let _ = webview.set_focus();
     }
@@ -166,11 +171,11 @@ fn attach_webview<R: Runtime>(app: &AppHandle<R>, id: TabId, url: &str) -> Resul
 }
 
 /// Resolve o que o usuário digitou (vazio = página de nova aba).
-fn resolve_input(input: Option<String>) -> Result<String, NavError> {
+fn resolve_input(input: Option<String>, engine: omnibox::SearchEngine) -> Result<String, NavError> {
     match input.as_deref().map(str::trim) {
         None | Some("") => Ok(String::new()),
-        Some(text) => omnibox::resolve(text)
-            .map(|u| u.to_string())
+        Some(text) => omnibox::resolve_with(text, engine)
+            .map(|r| r.url.to_string())
             .ok_or(NavError::BadAddress),
     }
 }
@@ -250,7 +255,8 @@ pub async fn new_tab<R: Runtime>(
     app: AppHandle<R>,
     input: Option<String>,
 ) -> Result<TabId, NavError> {
-    open_tab(&app, resolve_input(input)?)
+    let engine = app.state::<omnibox::SearchEngineState>().get();
+    open_tab(&app, resolve_input(input, engine)?)
 }
 
 #[tauri::command]

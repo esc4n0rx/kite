@@ -138,7 +138,10 @@ pub fn build_tab_webview<R: Runtime>(
 /// Navega a aba ativa para o que foi digitado no omnibox (endereço ou busca).
 #[tauri::command]
 pub fn navigate<R: Runtime>(app: AppHandle<R>, input: String) -> Result<(), NavError> {
-    let url = omnibox::resolve(&input).ok_or(NavError::BadAddress)?;
+    let engine = app.state::<omnibox::SearchEngineState>().get();
+    let url = omnibox::resolve_with(&input, engine)
+        .ok_or(NavError::BadAddress)?
+        .url;
     tabs::active_webview(&app)?.1.navigate(url)?;
     Ok(())
 }
