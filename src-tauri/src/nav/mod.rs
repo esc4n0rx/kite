@@ -89,12 +89,12 @@ pub fn build_tab_webview<R: Runtime>(
             let url = url.to_string();
             if !is_internal(&url) {
                 tabs::update_tab(&nav_app, id, |t| {
-                    t.url = url;
+                    t.navigate_to(url);
                     t.error = None;
                 });
             } else if let Some(shown) = tabs::internal_display_url(&url) {
                 tabs::update_tab(&nav_app, id, |t| {
-                    t.url = shown;
+                    t.navigate_to(shown);
                     t.error = None;
                 });
             }

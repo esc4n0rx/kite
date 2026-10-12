@@ -6,6 +6,7 @@
   import Toaster from "$lib/components/Toaster.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
   import { bookmarks } from "$lib/bookmarks.svelte";
+  import { downloads } from "$lib/downloads.svelte";
   import { nav } from "$lib/nav.svelte";
   import { notice } from "$lib/notice.svelte";
   import { listen } from "@tauri-apps/api/event";
@@ -18,7 +19,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (!event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (!/^(t|w|l|k|d|h|o|tab|[1-9])$/.test(key) || (event.shiftKey && !/^(t|o|tab)$/.test(key)))
+    if (!/^(t|w|l|k|d|h|j|o|tab|[1-9])$/.test(key) || (event.shiftKey && !/^(t|o|tab)$/.test(key)))
       return;
     event.preventDefault();
     void invoke("shortcut", {
@@ -35,15 +36,17 @@
     const stopWindow = windowState.watch();
     const stopTabs = tabs.watch();
     const stopBookmarks = bookmarks.watch();
+    const stopDownloads = downloads.watch();
     let stopToast: (() => void) | undefined;
     let disposed = false;
-    void listen<string>("bookmark-toast", ({ payload }) => notice.show(payload)).then((stop) =>
+    void listen<string>("notice", ({ payload }) => notice.show(payload)).then((stop) =>
       disposed ? stop() : (stopToast = stop),
     );
     return () => {
       stopWindow();
       stopTabs();
       stopBookmarks();
+      stopDownloads();
       disposed = true;
       stopToast?.();
     };

@@ -56,6 +56,23 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX favicons_last_used ON favicons (last_used);
     ",
+    // 2: downloads.
+    "
+    CREATE TABLE downloads (
+        id          INTEGER PRIMARY KEY,
+        url         TEXT NOT NULL,
+        file_name   TEXT NOT NULL,
+        path        TEXT NOT NULL,
+        total       INTEGER,
+        received    INTEGER NOT NULL DEFAULT 0,
+        state       TEXT NOT NULL,
+        error       TEXT,
+        mime        TEXT NOT NULL DEFAULT '',
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER
+    );
+    CREATE INDEX downloads_started ON downloads (started_at DESC);
+    ",
 ];
 
 /// Aplica as migrations pendentes, cada uma numa transação junto com a nova `user_version`.
@@ -91,6 +108,7 @@ mod tests {
             "bookmarks",
             "session_tabs",
             "favicons",
+            "downloads",
         ] {
             let found: i64 = conn
                 .query_row(

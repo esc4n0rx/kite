@@ -23,6 +23,7 @@ pub enum Action {
     ToggleBookmark,
     OpenHistory,
     OpenBookmarks,
+    OpenDownloads,
 }
 
 /// `key` em minúsculas: letra, dígito ou `tab`.
@@ -40,6 +41,7 @@ pub fn resolve(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<Action> 
         ("d", false) => Some(Action::ToggleBookmark),
         ("h", false) => Some(Action::OpenHistory),
         ("o", true) => Some(Action::OpenBookmarks),
+        ("j", false) => Some(Action::OpenDownloads),
         (digit, false) => digit
             .parse::<usize>()
             .ok()
@@ -78,6 +80,7 @@ fn perform<R: Runtime>(app: &AppHandle<R>, action: Action) {
         Action::ToggleBookmark => favorites::toggle_active(app).map(|_| ()),
         Action::OpenHistory => tabs::open_or_focus(app, "kite://history"),
         Action::OpenBookmarks => tabs::open_or_focus(app, "kite://bookmarks"),
+        Action::OpenDownloads => tabs::open_or_focus(app, "kite://downloads"),
         Action::FocusOmnibox => {
             let _ = app.emit_to(SHELL_LABEL, FOCUS_OMNIBOX_EVENT, ());
             Ok(())
@@ -120,6 +123,10 @@ mod tests {
         assert_eq!(resolve(true, false, false, "h"), Some(Action::OpenHistory));
         assert_eq!(resolve(true, true, false, "d"), None);
         assert_eq!(resolve(true, true, false, "o"), Some(Action::OpenBookmarks));
+        assert_eq!(
+            resolve(true, false, false, "j"),
+            Some(Action::OpenDownloads)
+        );
         assert_eq!(resolve(true, false, false, "o"), None);
     }
 

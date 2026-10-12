@@ -9,6 +9,10 @@ pub const SEARCH_ENGINE: &str = "search.engine";
 /// Minutos de ociosidade até a aba dormir / ser descartada (`0` = desligado).
 pub const TAB_SLEEP_MINUTES: &str = "tabs.sleep_minutes";
 pub const TAB_DISCARD_MINUTES: &str = "tabs.discard_minutes";
+/// Pasta de downloads (vazio/ausente = a pasta Downloads do sistema).
+pub const DOWNLOAD_DIR: &str = "downloads.dir";
+/// `1` = deixar o WebView2 perguntar onde salvar a cada download.
+pub const DOWNLOAD_ASK: &str = "downloads.ask";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn

@@ -5,6 +5,7 @@
 //! `&Connection`, o que permite testá-los com um banco em memória.
 
 pub mod bookmarks;
+pub mod downloads;
 pub mod favicons;
 pub mod history;
 mod migrations;

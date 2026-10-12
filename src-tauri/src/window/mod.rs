@@ -250,6 +250,7 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     app.manage(SidebarState::new(collapsed));
     app.manage(SearchEngineState::new(engine));
     app.manage(TabManager::default());
+    app.manage(crate::omnibox::popup::PopupMeta::default());
     app.manage(tabs::load_timers(&app.state::<Db>()));
     tabs::start_watcher(app.handle().clone());
 

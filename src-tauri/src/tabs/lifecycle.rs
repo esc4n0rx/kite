@@ -8,9 +8,9 @@
 //! 2. **Descartar** (padrão 30 min): a webview é destruída, sobrando só URL e título. Libera o
 //!    processo de renderização inteiro; recarrega a página ao ser ativada.
 //!
-//! Nunca mexe na aba ativa nem em aba tocando áudio (que só recomeça a contar depois). O
-//! WebView2 não informa se há chamada com câmera/microfone: esse caso não é protegido.
-//! Downloads (T07) ainda não existem.
+//! Nunca mexe na aba ativa, em aba tocando áudio nem em aba com download em andamento ou
+//! pausado (que só recomeçam a contar depois). O WebView2 não informa se há chamada com
+//! câmera/microfone: esse caso não é protegido.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -75,6 +75,8 @@ pub fn load_timers(db: &Db) -> TimersState {
             .and_then(|v| v.parse().ok())
             .unwrap_or(default)
     };
+    // `mut` só é usado pelo bloco de testes/medição logo abaixo.
+    #[cfg_attr(not(any(debug_assertions, feature = "bench")), allow(unused_mut))]
     let mut timers = TabTimers::from_minutes(
         read(settings::TAB_SLEEP_MINUTES, DEFAULT_SLEEP_MINUTES),
         read(settings::TAB_DISCARD_MINUTES, DEFAULT_DISCARD_MINUTES),
@@ -165,8 +167,8 @@ fn sweep<R: Runtime>(app: &AppHandle<R>) {
         timers.discard_after,
     );
     for (id, action) in due {
-        if is_playing_audio(app, id) {
-            // Tocando: recomeça a contar a ociosidade.
+        if is_playing_audio(app, id) || crate::downloads::has_active_in_tab(app, id) {
+            // Tocando áudio ou baixando: recomeça a contar a ociosidade.
             app.state::<TabManager>().lock().touch(id, Instant::now());
             continue;
         }

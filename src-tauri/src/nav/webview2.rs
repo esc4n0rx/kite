@@ -4,11 +4,12 @@
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
-    ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_15,
+    ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_15,
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
-    HistoryChangedEventHandler, NavigationCompletedEventHandler, TrySuspendCompletedHandler,
+    AcceleratorKeyPressedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    GetFaviconCompletedHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
+    TrySuspendCompletedHandler,
 };
 use windows::Win32::System::Com::IStream;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
@@ -49,6 +50,7 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                     let (Some(core), Some(args)) = (sender, args) else {
                         return Ok(());
                     };
+                    tabs::update_tab(&completed_app, id, |t| t.loading = false);
                     let mut success = BOOL(1);
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
                     if args.IsSuccess(&mut success).is_err() || success.as_bool() {
@@ -75,6 +77,17 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                     Ok(())
                 }));
                 let _ = core15.add_FaviconChanged(&favicon, &mut token);
+            }
+
+            if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
+                let download_app = app.clone();
+                let downloads = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        crate::downloads::webview2::on_starting(&download_app, id, &args);
+                    }
+                    Ok(())
+                }));
+                let _ = core4.add_DownloadStarting(&downloads, &mut token);
             }
 
             let keys_app = app.clone();
@@ -192,6 +205,7 @@ fn key_name(virtual_key: u32) -> Option<&'static str> {
         0x09 => "tab",
         0x44 => "d",
         0x48 => "h",
+        0x4A => "j",
         0x4B => "k",
         0x4F => "o",
         0x4C => "l",
@@ -210,21 +224,61 @@ fn key_name(virtual_key: u32) -> Option<&'static str> {
     })
 }
 
-/// Troca a página que falhou pela página de erro do Kite, mantendo o endereço na barra.
-fn show_error<R: Runtime>(app: &AppHandle<R>, id: TabId, core: &ICoreWebView2, kind: ErrorKind) {
-    if kind == ErrorKind::Canceled {
-        return;
-    }
+/// Janela em que um download que começou ou parou nesta aba explica o erro de navegação.
+const DOWNLOAD_GRACE_MS: i64 = 3_000;
+/// Quanto esperar antes de mostrar uma "conexão perdida" (ver [`show_error`]).
+const AMBIGUOUS_ERROR_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Atualiza o modelo da aba com o erro e devolve o HTML da página de erro do Kite.
+fn mark_error<R: Runtime>(app: &AppHandle<R>, id: TabId, kind: ErrorKind) -> String {
     tabs::update_tab(app, id, |t| {
         t.error = Some(kind.text().0.to_owned());
         t.loading = false;
     });
     let url = tabs::read_tab(app, id, |t| t.url.clone()).unwrap_or_default();
-    let page = error_page::html(kind, &url);
-    // SAFETY: `core` é válido neste callback; o HSTRING vive até o fim da chamada.
-    unsafe {
-        let _ = core.NavigateToString(&HSTRING::from(page));
+    error_page::html(kind, &url)
+}
+
+/// Troca a página que falhou pela página de erro do Kite, mantendo o endereço na barra.
+///
+/// Uma navegação que vira download é abortada pelo WebView2 e chega aqui como "conexão perdida"
+/// (e o mesmo ao pausar ou cancelar o download). Isso não é página quebrada: esse tipo de erro
+/// espera um instante, porque o aviso do download pode vir logo depois, e só é mostrado se
+/// nenhum download começou ou parou nesta aba há pouco.
+fn show_error<R: Runtime>(app: &AppHandle<R>, id: TabId, core: &ICoreWebView2, kind: ErrorKind) {
+    if kind == ErrorKind::Canceled {
+        return;
     }
+    if kind != ErrorKind::ConnectionLost {
+        let page = mark_error(app, id, kind);
+        // SAFETY: `core` é válido neste callback; o HSTRING vive até o fim da chamada.
+        unsafe {
+            let _ = core.NavigateToString(&HSTRING::from(page));
+        }
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(AMBIGUOUS_ERROR_DELAY);
+        let involved = app
+            .state::<crate::downloads::Downloads>()
+            .involved_recently(id, crate::storage::now_ms(), DOWNLOAD_GRACE_MS);
+        if involved {
+            tabs::update_tab(&app, id, |t| t.loading = false);
+            return;
+        }
+        let page = mark_error(&app, id, kind);
+        if let Some(webview) = app.get_webview(&tabs::label(id)) {
+            let _ = webview.with_webview(move |platform| {
+                // SAFETY: roda na thread da UI com o controller vivo.
+                unsafe {
+                    if let Ok(core) = platform.controller().CoreWebView2() {
+                        let _ = core.NavigateToString(&HSTRING::from(page));
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Congela a webview (`TrySuspend`). `done(true)` quando o WebView2 confirma; `done(false)` se

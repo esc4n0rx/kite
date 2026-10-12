@@ -13,7 +13,7 @@ use crate::tabs;
 /// Evento com o estado novo da barra, enviado ao shell a cada mudança.
 pub const CHANGED_EVENT: &str = "bookmarks-changed";
 /// Evento com um aviso curto para o shell mostrar (ex.: "Adicionado aos favoritos").
-pub const TOAST_EVENT: &str = "bookmark-toast";
+pub const NOTICE_EVENT: &str = "notice";
 
 /// Uma entrada da barra: favorito ou pasta (com tudo dentro, em qualquer profundidade).
 #[derive(Debug, Clone, Serialize)]
@@ -116,7 +116,7 @@ pub fn notify<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn toast<R: Runtime>(app: &AppHandle<R>, message: &str) {
-    let _ = app.emit_to(SHELL_LABEL, TOAST_EVENT, message);
+    let _ = app.emit_to(SHELL_LABEL, NOTICE_EVENT, message);
 }
 
 /// Só páginas web viram favorito (não a nova aba, o histórico ou páginas de erro).

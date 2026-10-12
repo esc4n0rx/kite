@@ -36,6 +36,31 @@ pub struct Tab {
     pub can_go_forward: bool,
     /// Título do erro quando a página falhou (o Kite mostra a própria página de erro).
     pub error: Option<String>,
+    /// Endereço de antes da última navegação: se ela virar um download, a aba volta para ele.
+    #[serde(skip)]
+    pub prev_url: Option<String>,
+}
+
+impl Tab {
+    /// Registra o endereço de uma navegação nova, guardando o anterior.
+    pub fn navigate_to(&mut self, url: String) {
+        if self.url != url {
+            self.prev_url = Some(std::mem::replace(&mut self.url, url));
+        }
+    }
+
+    /// A última navegação virou um download: a página mostrada continua a anterior.
+    /// Devolve se havia o que desfazer (a URL atual era a do download).
+    pub fn undo_navigation(&mut self, download_url: &str) -> bool {
+        if self.url == download_url
+            && let Some(previous) = self.prev_url.take()
+        {
+            self.url = previous;
+            self.loading = false;
+            return true;
+        }
+        false
+    }
 }
 
 /// Lembrança de uma aba fechada, o bastante para reabri-la no mesmo lugar.
@@ -120,6 +145,7 @@ impl Tabs {
                 can_go_back: false,
                 can_go_forward: false,
                 error: None,
+                prev_url: None,
             });
         }
         let now = Instant::now();
@@ -155,6 +181,7 @@ impl Tabs {
                 can_go_back: false,
                 can_go_forward: false,
                 error: None,
+                prev_url: None,
             },
         );
         self.activate(id);
@@ -494,6 +521,40 @@ mod tests {
         tabs.activate(b);
         assert_eq!(tabs.get(b).unwrap().state, TabState::Active);
         assert_eq!(tabs.get(fresh).unwrap().state, TabState::Background);
+    }
+
+    #[test]
+    fn a_navigation_that_becomes_a_download_goes_back_to_the_previous_page() {
+        let mut tabs = Tabs::default();
+        let id = tabs.open("https://a.com/".into());
+        tabs.update(id, |t| t.navigate_to("https://a.com/arquivo.zip".into()));
+        tabs.update(id, |t| t.loading = true);
+        let undone = tabs
+            .update(id, |t| {
+                assert!(t.undo_navigation("https://a.com/arquivo.zip"))
+            })
+            .is_some();
+        assert!(undone);
+        let tab = tabs.get(id).unwrap();
+        assert_eq!(tab.url, "https://a.com/");
+        assert!(!tab.loading);
+    }
+
+    #[test]
+    fn undo_does_nothing_when_the_urls_differ_or_there_is_no_previous_page() {
+        let mut tab = Tabs::default();
+        let id = tab.open("https://a.com/".into());
+        tab.update(id, |t| {
+            assert!(
+                !t.undo_navigation("https://a.com/"),
+                "sem navegação anterior"
+            );
+            t.navigate_to("https://b.com/".into());
+            assert!(!t.undo_navigation("https://outro.com/x.zip"), "outra URL");
+            assert_eq!(t.url, "https://b.com/");
+            t.navigate_to("https://b.com/".into()); // igual: não sobrescreve o anterior
+            assert_eq!(t.prev_url.as_deref(), Some("https://a.com/"));
+        });
     }
 
     fn tabs_idle(n: usize) -> (Tabs, Vec<TabId>, Instant) {

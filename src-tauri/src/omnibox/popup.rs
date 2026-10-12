@@ -9,6 +9,9 @@
 //! páginas, então o dropdown é opaco e os cantos arredondados vêm de `SetWindowRgn`.
 //! A mesma peça serve de base aos menus e popovers da T09.
 
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
 use serde::{Deserialize, Serialize};
 use tauri::webview::WebviewBuilder;
 use tauri::{
@@ -29,6 +32,8 @@ const BOOKMARKS_FETCH: usize = 8;
 pub const OVERLAY_LABEL: &str = "overlay";
 /// Evento para o overlay redesenhar a lista.
 pub const POPUP_EVENT: &str = "popup-state";
+/// Evento para o overlay passar a mostrar o popover de downloads.
+pub const DOWNLOADS_VIEW_EVENT: &str = "popup-downloads";
 /// Evento para o shell: o dropdown fechou (o campo deve sair do modo de edição).
 pub const CLOSED_EVENT: &str = "omnibox-closed";
 
@@ -71,10 +76,112 @@ fn overlay<R: Runtime>(app: &AppHandle<R>) -> Option<Webview<R>> {
     app.get_webview(OVERLAY_LABEL)
 }
 
+/// O que o overlay mostra agora, e o suficiente para o botão que abre o popover de downloads
+/// também fechá-lo: clicar fora tira o foco do overlay (que o esconde) um instante antes de o
+/// clique chegar ao botão, que então não pode reabri-lo.
+#[derive(Default)]
+pub struct PopupMeta {
+    downloads_open: AtomicBool,
+    downloads_closed_at: AtomicI64,
+    /// Canto de ancoragem do popover: (x, borda de baixo) em px lógicos.
+    anchor: Mutex<(f64, f64)>,
+    /// Só no harness de medição: impede fechar o overlay (para capturar a tela com a janela
+    /// fora de foco, onde o "clicar fora" o esconderia na hora).
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    pub keep_open: AtomicBool,
+}
+
+/// Quanto tempo depois de fechado por perda de foco o botão ainda conta como "o clique que fechou".
+const REOPEN_GUARD_MS: i64 = 400;
+const DOWNLOADS_WIDTH: f64 = 380.0;
+const DOWNLOADS_MIN_HEIGHT: f64 = 120.0;
+const DOWNLOADS_MAX_HEIGHT: f64 = 480.0;
+/// Altura estimada até o conteúdo medir a sua (`downloads_popover_fit`).
+const DOWNLOADS_GUESS_HEIGHT: f64 = 200.0;
+
 fn hide<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    if app.state::<PopupMeta>().keep_open.load(Ordering::SeqCst) {
+        return;
+    }
     if let Some(overlay) = overlay(app) {
         let _ = overlay.hide();
     }
+    let meta = app.state::<PopupMeta>();
+    if meta.downloads_open.swap(false, Ordering::SeqCst) {
+        meta.downloads_closed_at
+            .store(crate::storage::now_ms(), Ordering::SeqCst);
+    }
+}
+
+/// Posiciona, arredonda, traz para a frente e mostra o overlay.
+fn place<R: Runtime>(
+    app: &AppHandle<R>,
+    window: &Window<R>,
+    rect: (f64, f64, f64, f64),
+) -> Result<(), NavError> {
+    let Some(overlay) = overlay(app) else {
+        return Ok(());
+    };
+    let (x, y, width, height) = rect;
+    overlay.set_position(LogicalPosition::new(x, y))?;
+    overlay.set_size(LogicalSize::new(width, height))?;
+    raise_and_round(&overlay, width, height, window.scale_factor()?);
+    overlay.show()?;
+    Ok(())
+}
+
+/// Abre (ou fecha, se já aberto) o popover de downloads, com a borda de baixo em `bottom` e a
+/// esquerda em `x`. O conteúdo mede a própria altura e pede o ajuste por [`downloads_popover_fit`].
+#[tauri::command]
+pub fn downloads_popover<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    x: f64,
+    bottom: f64,
+) -> Result<(), NavError> {
+    let meta = app.state::<PopupMeta>();
+    if meta.downloads_open.load(Ordering::SeqCst) {
+        hide(&app);
+        return Ok(());
+    }
+    let closed_ago = crate::storage::now_ms() - meta.downloads_closed_at.load(Ordering::SeqCst);
+    if closed_ago < REOPEN_GUARD_MS {
+        return Ok(()); // o clique que fechou foi este
+    }
+    *meta.anchor.lock().unwrap_or_else(|e| e.into_inner()) = (x, bottom);
+    let y = (bottom - DOWNLOADS_GUESS_HEIGHT).max(crate::window::layout::TITLE_BAR_HEIGHT);
+    place(
+        &app,
+        &window,
+        (x, y, DOWNLOADS_WIDTH, DOWNLOADS_GUESS_HEIGHT),
+    )?;
+    meta.downloads_open.store(true, Ordering::SeqCst);
+    let _ = app.emit_to(OVERLAY_LABEL, DOWNLOADS_VIEW_EVENT, ());
+    crate::downloads::publish(&app);
+    // Com o foco no overlay, clicar em qualquer outro lugar o esconde (blur).
+    if let Some(overlay) = overlay(&app) {
+        let _ = overlay.set_focus();
+    }
+    Ok(())
+}
+
+/// O conteúdo do popover mediu `height`: ajusta o overlay (a borda de baixo fica no lugar).
+#[tauri::command]
+pub fn downloads_popover_fit<R: Runtime>(
+    app: AppHandle<R>,
+    window: Window<R>,
+    height: f64,
+) -> Result<(), NavError> {
+    let meta = app.state::<PopupMeta>();
+    if !meta.downloads_open.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let (x, bottom) = *meta.anchor.lock().unwrap_or_else(|e| e.into_inner());
+    let height = height.clamp(DOWNLOADS_MIN_HEIGHT, DOWNLOADS_MAX_HEIGHT);
+    let y = (bottom - height).max(crate::window::layout::TITLE_BAR_HEIGHT);
+    let height = height.min(bottom - y);
+    place(&app, &window, (x, y, DOWNLOADS_WIDTH, height))
 }
 
 fn suggestions<R: Runtime>(app: &AppHandle<R>, query: &str) -> Vec<Suggestion> {
@@ -178,10 +285,10 @@ pub fn omnibox_update<R: Runtime>(
         return Ok(0);
     }
     let height = items.len() as f64 * ITEM_HEIGHT + PADDING * 2.0;
-    overlay.set_position(LogicalPosition::new(anchor.x, anchor.y))?;
-    overlay.set_size(LogicalSize::new(anchor.width, height))?;
-    raise_and_round(&overlay, anchor.width, height, window.scale_factor()?);
-    overlay.show()?;
+    let _ = overlay;
+    let meta = app.state::<PopupMeta>();
+    meta.downloads_open.store(false, Ordering::SeqCst);
+    place(&app, &window, (anchor.x, anchor.y, anchor.width, height))?;
     let state = PopupState {
         query,
         items,

@@ -1,4 +1,4 @@
-mod downloads;
+pub(crate) mod downloads;
 mod favorites;
 mod nav;
 mod omnibox;
@@ -74,11 +74,19 @@ pub fn run() {
     let _ = STARTED.set(Instant::now());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol(tabs::INTERNAL_SCHEME, |ctx, request| {
-            tabs::internal_protocol(ctx.app_handle(), request)
-        })
+        // Assíncrono: banco, diálogo de pasta e afins rodam fora da thread da UI.
+        .register_asynchronous_uri_scheme_protocol(
+            tabs::INTERNAL_SCHEME,
+            |ctx, request, responder| {
+                let app = ctx.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(tabs::internal_protocol(&app, request));
+                });
+            },
+        )
         .setup(move |app| {
             storage::setup(app);
+            downloads::setup(app);
             startup_phase("banco aberto");
             app.manage(tabs::InternalToken::generate());
             window::setup(app)?;
@@ -98,6 +106,8 @@ pub fn run() {
             omnibox::popup::omnibox_update,
             omnibox::popup::omnibox_accept,
             omnibox::popup::omnibox_dismiss,
+            omnibox::popup::downloads_popover,
+            omnibox::popup::downloads_popover_fit,
             omnibox::popup::omnibox_complete,
             omnibox::engine::search_engines,
             omnibox::engine::set_search_engine,
@@ -114,6 +124,16 @@ pub fn run() {
             tabs::duplicate_tab,
             tabs::reopen_closed_tab,
             shell_ready,
+            downloads::downloads_list,
+            downloads::download_settings,
+            downloads::set_download_settings,
+            downloads::download_pause,
+            downloads::download_resume,
+            downloads::download_cancel,
+            downloads::download_open,
+            downloads::download_reveal,
+            downloads::download_remove,
+            downloads::downloads_clear_finished,
             tabs::lifecycle::tab_timers,
             tabs::lifecycle::set_tab_timers,
             storage::clear_browsing_data,

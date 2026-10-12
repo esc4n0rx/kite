@@ -9,6 +9,8 @@
 
 mod bookmarks_api;
 mod bookmarks_page;
+mod downloads_api;
+mod downloads_page;
 mod history_api;
 mod history_page;
 mod internal_api;
@@ -40,12 +42,18 @@ pub fn internal_protocol<R: Runtime>(
     if let Some(response) = history_api::handle(&db, token.as_str(), &request) {
         return response;
     }
+    if let Some(response) = downloads_api::handle(app, token.as_str(), &request) {
+        return response;
+    }
     let notify = || crate::favorites::notify(app);
     if let Some(response) = bookmarks_api::handle(&db, token.as_str(), &request, &notify) {
         return response;
     }
     match request.uri().path() {
         internal_style::FONT_PATH => internal_style::font_response(),
+        "/downloads" => {
+            newtab::html_response_csp(200, &downloads_page::html(token.as_str()), newtab::API_CSP)
+        }
         "/bookmarks" => {
             newtab::html_response_csp(200, &bookmarks_page::html(token.as_str()), newtab::API_CSP)
         }
@@ -193,7 +201,7 @@ pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
 
 /// Páginas internas servidas pelo protocolo `kite://`. Em `Tab::url` aparecem como
 /// `kite://historico`; o WebView2 no Windows as pede como `http://kite.localhost/...`.
-const INTERNAL_PAGES: [&str; 2] = ["history", "bookmarks"];
+const INTERNAL_PAGES: [&str; 3] = ["history", "bookmarks", "downloads"];
 
 /// Endereço a mostrar para uma página interna (`None` = nova aba ou erro: omnibox vazio).
 pub fn internal_display_url(url: &str) -> Option<String> {

@@ -20,6 +20,7 @@
   } from "@lucide/svelte";
   import type { Component } from "svelte";
   import { bookmarks, type BarEntry } from "$lib/bookmarks.svelte";
+  import { downloads } from "$lib/downloads.svelte";
   import { sidebar } from "$lib/sidebar.svelte";
   import { tabs, type Tab } from "$lib/tabs.svelte";
   import { cn } from "$lib/utils";
@@ -31,6 +32,15 @@
 
   let list: HTMLDivElement | undefined = $state();
   let dragging = $state<{ id: number; offset: number } | null>(null);
+
+  let downloadsButton: HTMLButtonElement | undefined = $state();
+
+  /** O popover (overlay) nasce ao lado do botão, com a borda de baixo alinhada a ele. */
+  function openDownloadsPopover() {
+    const box = downloadsButton?.getBoundingClientRect();
+    if (!box) return;
+    void invoke("downloads_popover", { x: box.right + 8, bottom: box.bottom });
+  }
 
   /** Pastas da barra abertas (só na sessão; o gerenciador guarda a estrutura). */
   const openFolders = new SvelteSet<number>();
@@ -327,6 +337,39 @@
   <footer class="flex flex-col gap-0.5">
     {@render action(History, "Histórico", openHistory)}
     {@render action(Settings, "Configurações (em breve)", undefined, true)}
-    {@render action(Download, "Downloads (em breve)", undefined, true)}
+    <!-- Downloads: o botão mostra o andamento; o clique abre o popover (overlay) ao lado. -->
+    <button
+      bind:this={downloadsButton}
+      type="button"
+      onclick={openDownloadsPopover}
+      title={downloads.active.length > 0
+        ? `Downloads (${downloads.active.length} em andamento)`
+        : "Downloads (Ctrl+J abre a página)"}
+      aria-label="Downloads"
+      class="relative flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md px-3 text-body text-fg-2 focus-ring transition-colors hover:bg-control hover:text-fg"
+    >
+      <span class="relative shrink-0">
+        <Download class="size-4" strokeWidth={1.75} />
+        {#if downloads.active.length > 0 && sidebar.collapsed}
+          <span class="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-accent"></span>
+        {/if}
+      </span>
+      {@render label(
+        downloads.active.length > 0 ? `Baixando (${downloads.active.length})` : "Downloads",
+      )}
+      {#if downloads.active.length > 0}
+        <span class="absolute inset-x-3 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-control">
+          <span
+            class={cn(
+              "block h-full rounded-full bg-accent transition-[width] duration-300 ease-linear",
+              downloads.progress === null && "loading-bar w-1/3",
+            )}
+            style:width={downloads.progress === null
+              ? undefined
+              : `${Math.round(downloads.progress * 100)}%`}
+          ></span>
+        </span>
+      {/if}
+    </button>
   </footer>
 </aside>
