@@ -9,6 +9,7 @@ pub mod downloads;
 pub mod favicons;
 pub mod history;
 mod migrations;
+pub mod permissions;
 pub mod session;
 pub mod settings;
 mod writer;
@@ -91,6 +92,18 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Diretório de dados do Kite. Em builds de debug, `KITE_DATA_DIR` o troca (testes não mexem nos
+/// dados reais).
+pub fn data_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    let custom = std::env::var_os("KITE_DATA_DIR").map(std::path::PathBuf::from);
+    #[cfg(not(any(debug_assertions, feature = "bench")))]
+    let custom: Option<std::path::PathBuf> = None;
+    custom.or_else(|| app.path().app_data_dir().ok())
+}
+
 /// Abre o banco no diretório de dados do app e o registra no Tauri. Se não abrir, cai para um
 /// banco em memória e avisa no stderr.
 ///
@@ -98,13 +111,7 @@ pub fn now_ms() -> i64 {
 pub fn setup<R: tauri::Runtime>(app: &tauri::App<R>) {
     use tauri::Manager;
 
-    let dir = {
-        #[cfg(any(debug_assertions, feature = "bench"))]
-        let custom = std::env::var_os("KITE_DATA_DIR").map(std::path::PathBuf::from);
-        #[cfg(not(any(debug_assertions, feature = "bench")))]
-        let custom: Option<std::path::PathBuf> = None;
-        custom.or_else(|| app.path().app_data_dir().ok())
-    };
+    let dir = data_dir(app.handle());
     let db = dir
         .map(|dir| Db::open(&dir.join("kite.db")))
         .unwrap_or_else(|| Err(std::io::Error::other("sem diretório de dados").into()))

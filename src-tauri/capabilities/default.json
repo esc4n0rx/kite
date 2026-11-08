@@ -27,6 +27,7 @@
     "allow-stop",
     "allow-tabs-state",
     "allow-new-tab",
+    "allow-new-private-tab",
     "allow-close-tab",
     "allow-activate-tab",
     "allow-move-tab",
@@ -51,12 +52,10 @@
     "allow-bookmark-toggle",
     "allow-bookmark-remove",
     "allow-bookmark-open",
-    "allow-shortcut",
-    "allow-privacy-settings",
-    "allow-set-privacy-settings"
+    "allow-shortcut"
   ],
   "webviews": [
     "shell",
     "overlay"
   ]
-}
+}

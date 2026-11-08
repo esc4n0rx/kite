@@ -38,6 +38,8 @@ pub struct Tab {
     pub error: Option<String>,
     /// Requisições bloqueadas (anúncios/rastreadores) na página atual.
     pub blocked: u32,
+    /// Aba privada: sem histórico, favicon, sessão nem cookies que sobrevivam à aba.
+    pub private: bool,
     /// Endereço de antes da última navegação: se ela virar um download, a aba volta para ele.
     #[serde(skip)]
     pub prev_url: Option<String>,
@@ -148,6 +150,7 @@ impl Tabs {
                 can_go_forward: false,
                 error: None,
                 blocked: 0,
+                private: false,
                 prev_url: None,
             });
         }
@@ -162,11 +165,24 @@ impl Tabs {
 
     /// Cria uma aba logo à direita da ativa (ou no fim) e a torna ativa.
     pub fn open(&mut self, url: String) -> TabId {
+        self.open_with(url, false)
+    }
+
+    /// Como [`Tabs::open`], mas a aba nasce privada.
+    pub fn open_private(&mut self, url: String) -> TabId {
+        self.open_with(url, true)
+    }
+
+    fn open_with(&mut self, url: String, private: bool) -> TabId {
         let index = self
             .active
             .and_then(|id| self.index_of(id))
             .map_or(self.tabs.len(), |i| i + 1);
-        self.open_at(url, index)
+        let id = self.open_at(url, index);
+        if private {
+            self.update(id, |t| t.private = true);
+        }
+        id
     }
 
     fn open_at(&mut self, url: String, index: usize) -> TabId {
@@ -185,6 +201,7 @@ impl Tabs {
                 can_go_forward: false,
                 error: None,
                 blocked: 0,
+                private: false,
                 prev_url: None,
             },
         );
@@ -217,7 +234,8 @@ impl Tabs {
         let index = self.index_of(id)?;
         let tab = self.tabs.remove(index);
         self.idle_since.remove(&id);
-        if !tab.url.is_empty() {
+        // Aba privada não deixa rastro: não entra em "reabrir aba fechada".
+        if !tab.url.is_empty() && !tab.private {
             self.closed.push(ClosedTab {
                 url: tab.url,
                 index,
@@ -301,7 +319,8 @@ impl Tabs {
             .filter(|t| Some(t.id) != self.active && t.state != TabState::Suspended)
             .filter_map(|t| {
                 let idle = now.saturating_duration_since(*self.idle_since.get(&t.id)?);
-                if discard_after.is_some_and(|limit| idle >= limit) {
+                // Descartar destruiria a webview (e a sessão privada com ela): só dorme.
+                if !t.private && discard_after.is_some_and(|limit| idle >= limit) {
                     Some((t.id, Idle::Discard))
                 } else if t.state == TabState::Background
                     && sleep_after.is_some_and(|limit| idle >= limit)
@@ -363,6 +382,28 @@ mod tests {
         let new = tabs.open("d".into());
         assert_eq!(order(&tabs), [ids[0], new, ids[1], ids[2]]);
         assert_eq!(tabs.active(), Some(new));
+    }
+
+    #[test]
+    fn private_tabs_leave_no_trace_and_are_never_discarded() {
+        let mut tabs = Tabs::default();
+        let normal = tabs.open("a".into());
+        let private = tabs.open_private("https://secreto.com".into());
+        assert!(tabs.get(private).unwrap().private);
+        assert!(!tabs.get(normal).unwrap().private);
+        tabs.activate(normal);
+
+        let long = Instant::now() + Duration::from_secs(10_000);
+        let due = tabs.due(
+            long,
+            Some(Duration::from_secs(1)),
+            Some(Duration::from_secs(2)),
+        );
+        assert!(due.contains(&(private, Idle::Sleep)));
+        assert!(!due.contains(&(private, Idle::Discard)));
+
+        tabs.close(private);
+        assert!(tabs.reopen().is_none());
     }
 
     #[test]

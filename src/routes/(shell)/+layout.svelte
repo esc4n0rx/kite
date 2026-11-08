@@ -19,8 +19,10 @@
   function onkeydown(event: KeyboardEvent) {
     if (!event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (!/^(t|w|l|k|d|h|j|o|tab|[1-9])$/.test(key) || (event.shiftKey && !/^(t|o|tab)$/.test(key)))
-      return;
+    const handled = event.shiftKey
+      ? /^(t|o|n|p|tab)$/.test(key)
+      : /^(t|w|l|k|d|h|j|o|tab|[1-9])$/.test(key);
+    if (!handled) return;
     event.preventDefault();
     void invoke("shortcut", {
       ctrl: event.ctrlKey,

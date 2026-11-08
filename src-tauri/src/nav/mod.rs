@@ -77,12 +77,14 @@ pub fn build_tab_webview<R: Runtime>(
     id: TabId,
     url: WebviewUrl,
     rect: Rect,
+    private: bool,
 ) -> tauri::Result<()> {
     let app = window.app_handle().clone();
     let (nav_app, load_app, title_app, window_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
 
     let builder = crate::with_webview_args(WebviewBuilder::new(tabs::label(id), url))
+        .incognito(private)
         .on_navigation(move |url| {
             if !is_allowed(url) {
                 return false;
@@ -118,7 +120,7 @@ pub fn build_tab_webview<R: Runtime>(
         .on_page_load(move |_, payload| {
             let loading = matches!(payload.event(), PageLoadEvent::Started);
             let url = payload.url().to_string();
-            if !loading && !is_internal(&url) {
+            if !loading && !is_internal(&url) && !private {
                 let title = tabs::read_tab(&load_app, id, |t| t.title.clone()).unwrap_or_default();
                 load_app.state::<Writer>().visit(&url, &title);
             }
@@ -136,7 +138,7 @@ pub fn build_tab_webview<R: Runtime>(
             });
         })
         .on_document_title_changed(move |_, title| {
-            if let Some(url) = tabs::read_tab(&title_app, id, |t| t.url.clone()) {
+            if !private && let Some(url) = tabs::read_tab(&title_app, id, |t| t.url.clone()) {
                 title_app.state::<Writer>().title(&url, &title);
             }
             tabs::update_tab(&title_app, id, |t| t.title = title);

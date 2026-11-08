@@ -73,6 +73,16 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX downloads_started ON downloads (started_at DESC);
     ",
+    // 3: permissões por site (câmera, microfone, localização, notificações...).
+    "
+    CREATE TABLE site_permissions (
+        host       TEXT NOT NULL,
+        kind       TEXT NOT NULL,
+        allowed    INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (host, kind)
+    );
+    ",
 ];
 
 /// Aplica as migrations pendentes, cada uma numa transação junto com a nova `user_version`.
@@ -108,6 +118,7 @@ mod tests {
             "bookmarks",
             "session_tabs",
             "favicons",
+            "site_permissions",
             "downloads",
         ] {
             let found: i64 = conn

@@ -15,6 +15,8 @@ export interface Tab {
   error: string | null;
   /** Anúncios/rastreadores bloqueados na página atual. */
   blocked: number;
+  /** Aba privada: sem histórico nem sessão salva. */
+  private: boolean;
 }
 
 interface TabsSnapshot {
@@ -64,6 +66,7 @@ class Tabs {
   }
 
   create = (input?: string) => invoke("new_tab", { input: input ?? null });
+  createPrivate = (input?: string) => invoke("new_private_tab", { input: input ?? null });
   close = (id: number) => invoke("close_tab", { id });
   activate = (id: number) => invoke("activate_tab", { id });
   duplicate = (id: number) => invoke("duplicate_tab", { id });

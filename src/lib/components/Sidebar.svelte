@@ -15,6 +15,8 @@
     PanelLeftOpen,
     Plus,
     Settings,
+    ShieldCheck,
+    VenetianMask,
     Star,
     X,
   } from "@lucide/svelte";
@@ -47,6 +49,11 @@
 
   function toggleFolder(id: number) {
     if (!openFolders.delete(id)) openFolders.add(id);
+  }
+
+  /** Mesmo caminho do atalho `Ctrl+Shift+P`. */
+  function openPrivacy() {
+    void invoke("shortcut", { ctrl: true, shift: true, alt: false, key: "p" });
   }
 
   /** Mesmo caminho do atalho `Ctrl+H`. */
@@ -278,6 +285,11 @@
   <section class="flex min-h-0 flex-1 flex-col gap-0.5">
     {@render heading("Abas")}
     {@render action(Plus, "Nova aba", () => void tabs.create())}
+    {@render action(
+      VenetianMask,
+      "Nova aba privada (Ctrl+Shift+N)",
+      () => void tabs.createPrivate(),
+    )}
     <div
       bind:this={list}
       role="tablist"
@@ -304,7 +316,13 @@
             dragging?.id === tab.id && "z-10 shadow-card",
           )}
         >
-          {#if tab.favicon}
+          {#if tab.private}
+            <VenetianMask
+              class="size-4 shrink-0 text-fg-2"
+              strokeWidth={1.75}
+              aria-label="Aba privada"
+            />
+          {:else if tab.favicon}
             <img src={tab.favicon} alt="" class="size-4 shrink-0 rounded-xs" draggable="false" />
           {:else}
             <Globe class="size-4 shrink-0 text-fg-3" strokeWidth={1.75} />
@@ -336,6 +354,7 @@
   <!-- Atalhos: as páginas de configurações e downloads chegam nas T07/T11. -->
   <footer class="flex flex-col gap-0.5">
     {@render action(History, "Histórico", openHistory)}
+    {@render action(ShieldCheck, "Privacidade e segurança (Ctrl+Shift+P)", openPrivacy)}
     {@render action(Settings, "Configurações (em breve)", undefined, true)}
     <!-- Downloads: o botão mostra o andamento; o clique abre o popover (overlay) ao lado. -->
     <button

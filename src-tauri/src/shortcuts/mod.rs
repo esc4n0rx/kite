@@ -13,6 +13,7 @@ pub const FOCUS_OMNIBOX_EVENT: &str = "focus-omnibox";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     NewTab,
+    NewPrivateTab,
     CloseTab,
     ReopenTab,
     NextTab,
@@ -24,6 +25,7 @@ pub enum Action {
     OpenHistory,
     OpenBookmarks,
     OpenDownloads,
+    OpenPrivacy,
 }
 
 /// `key` em minúsculas: letra, dígito ou `tab`.
@@ -34,6 +36,7 @@ pub fn resolve(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<Action> 
     match (key, shift) {
         ("t", false) => Some(Action::NewTab),
         ("t", true) => Some(Action::ReopenTab),
+        ("n", true) => Some(Action::NewPrivateTab),
         ("w", false) => Some(Action::CloseTab),
         ("tab", false) => Some(Action::NextTab),
         ("tab", true) => Some(Action::PreviousTab),
@@ -42,6 +45,7 @@ pub fn resolve(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<Action> 
         ("h", false) => Some(Action::OpenHistory),
         ("o", true) => Some(Action::OpenBookmarks),
         ("j", false) => Some(Action::OpenDownloads),
+        ("p", true) => Some(Action::OpenPrivacy),
         (digit, false) => digit
             .parse::<usize>()
             .ok()
@@ -60,6 +64,7 @@ pub fn run<R: Runtime>(app: &AppHandle<R>, action: Action) {
 fn perform<R: Runtime>(app: &AppHandle<R>, action: Action) {
     let result = match action {
         Action::NewTab => tabs::open_blank(app).map(|_| ()),
+        Action::NewPrivateTab => tabs::open_private_tab(app, String::new()).map(|_| ()),
         Action::ReopenTab => tabs::reopen(app),
         Action::CloseTab => {
             tabs::close_active(app);
@@ -81,6 +86,7 @@ fn perform<R: Runtime>(app: &AppHandle<R>, action: Action) {
         Action::OpenHistory => tabs::open_or_focus(app, "kite://history"),
         Action::OpenBookmarks => tabs::open_or_focus(app, "kite://bookmarks"),
         Action::OpenDownloads => tabs::open_or_focus(app, "kite://downloads"),
+        Action::OpenPrivacy => tabs::open_or_focus(app, "kite://privacy"),
         Action::FocusOmnibox => {
             let _ = app.emit_to(SHELL_LABEL, FOCUS_OMNIBOX_EVENT, ());
             Ok(())

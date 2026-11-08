@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-new-private-tab"
+description = "Enables the new_private_tab command without any pre-configured scope."
+commands.allow = ["new_private_tab"]
+
+[[permission]]
+identifier = "deny-new-private-tab"
+description = "Denies the new_private_tab command without any pre-configured scope."
+commands.deny = ["new_private_tab"]

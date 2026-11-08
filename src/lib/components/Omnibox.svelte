@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { Lock, LockOpen, ShieldAlert, Star } from "@lucide/svelte";
+  import { Lock, LockOpen, ShieldAlert, Star, VenetianMask } from "@lucide/svelte";
   import { bookmarks } from "$lib/bookmarks.svelte";
   import { nav } from "$lib/nav.svelte";
   import { tabs } from "$lib/tabs.svelte";
@@ -156,6 +156,7 @@
         <Lock class="size-3 shrink-0 text-fg-3" strokeWidth={2} aria-label="Conexão segura" />
       {:else}
         <LockOpen class="size-3 shrink-0 text-warning" strokeWidth={2} aria-label="Não seguro" />
+        <span class="shrink-0 text-warning">Não seguro</span>
       {/if}
       <span class="truncate">
         <span class="font-medium text-fg">{parts.host}</span><span class="text-fg-3"
@@ -170,6 +171,15 @@
       <ShieldAlert class="size-3.5 shrink-0" strokeWidth={2} />
       <span class="truncate">{nav.error}</span>
     </div>
+  {/if}
+  {#if tabs.active?.private && !editing}
+    <span
+      class="pointer-events-none absolute inset-y-0 left-3 flex items-center gap-1 text-xs text-fg-3"
+      title="Aba privada: nada é salvo no histórico"
+    >
+      <VenetianMask class="size-3.5" strokeWidth={1.75} />
+      Privada
+    </span>
   {/if}
   {#if parts && !editing}
     <button

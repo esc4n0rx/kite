@@ -3,17 +3,19 @@
 
 use tauri::{AppHandle, Manager, Runtime};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2,
-    ICoreWebView2_2,
+    COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_RESOURCE_CONTEXT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2,
 };
 use webview2_com::{
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler, WebResourceRequestedEventHandler,
-    take_pwstr,
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, PermissionRequestedEventHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::System::Com::IStream;
 use windows_core::{Interface, PWSTR, w};
 
-use super::Privacy;
+use super::{Privacy, host_of, permission_kind, permission_label};
+use crate::storage::Db;
 use crate::tabs::{self, model::TabId};
 
 /// Script que expõe o sinal de Global Privacy Control às páginas.
@@ -25,9 +27,36 @@ const GPC_SCRIPT: &str = "try{Object.defineProperty(Navigator.prototype,'globalP
 /// # Safety
 /// Chamar na thread da UI, com `core` vivo.
 pub unsafe fn attach<R: Runtime>(core: &ICoreWebView2, app: &AppHandle<R>, id: TabId) {
+    let permission_app = app.clone();
     let app = app.clone();
     // SAFETY: o contrato da função; o handler só toca nos argumentos que recebe.
     unsafe {
+        let permissions = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            let Some(kind) = permission_kind(kind.0) else {
+                return Ok(());
+            };
+            let mut uri = PWSTR::null();
+            args.Uri(&mut uri)?;
+            let Some(host) = host_of(&take_pwstr(uri)) else {
+                let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                return Ok(());
+            };
+            let allowed = ask_or_recall(&permission_app, id, &host, kind);
+            let _ = args.SetState(if allowed {
+                COREWEBVIEW2_PERMISSION_STATE_ALLOW
+            } else {
+                COREWEBVIEW2_PERMISSION_STATE_DENY
+            });
+            Ok(())
+        }));
+        let mut permission_token = 0i64;
+        let _ = core.add_PermissionRequested(&permissions, &mut permission_token);
+
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
             let (Some(core), Some(args)) = (sender, args) else {
                 return Ok(());
@@ -80,6 +109,31 @@ pub unsafe fn attach<R: Runtime>(core: &ICoreWebView2, app: &AppHandle<R>, id: T
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let _ = core.AddScriptToExecuteOnDocumentCreated(&script, &done);
     }
+}
+
+/// Decisão guardada para o site ou, na primeira vez, uma pergunta ao usuário (que é lembrada).
+/// A caixa de diálogo é modal e bloqueia só este callback, que já roda na thread da UI.
+fn ask_or_recall<R: Runtime>(
+    app: &AppHandle<R>,
+    id: TabId,
+    host: &str,
+    kind: &'static str,
+) -> bool {
+    let privacy = app.state::<Privacy>();
+    let db = app.state::<Db>();
+    let private = tabs::read_tab(app, id, |t| t.private).unwrap_or(false);
+    if let Some(decision) = privacy.stored_permission(&db, host, kind, private) {
+        return decision;
+    }
+    let answer = rfd::MessageDialog::new()
+        .set_title("Kite")
+        .set_level(rfd::MessageLevel::Info)
+        .set_description(format!("{host} quer {}.", permission_label(kind)))
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    let allowed = answer == rfd::MessageDialogResult::Yes;
+    privacy.remember_permission(&db, host, kind, allowed, private);
+    allowed
 }
 
 /// Contexto do WebView2 → tipo de requisição do `adblock`. `None` = não filtrar.

@@ -119,6 +119,7 @@ pub fn run() {
             nav::stop,
             tabs::tabs_state,
             tabs::new_tab,
+            tabs::new_private_tab,
             tabs::close_tab,
             tabs::activate_tab,
             tabs::move_tab,
@@ -144,8 +145,6 @@ pub fn run() {
             favorites::bookmark_remove,
             favorites::bookmark_open,
             shortcuts::shortcut,
-            privacy::privacy_settings,
-            privacy::set_privacy_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

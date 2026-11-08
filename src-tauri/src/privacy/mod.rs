@@ -4,32 +4,35 @@
 //! EasyPrivacy): as regras cosméticas custam RAM e parse e não entram. Ele é montado numa thread
 //! à parte no startup; enquanto não termina, nada é bloqueado (nunca atrasa a primeira página).
 
+pub mod lists;
 #[cfg(windows)]
 pub(crate) mod webview2;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
 use adblock::request::Request;
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime};
 
-use crate::storage::{Db, settings};
+use crate::storage::{Db, now_ms, permissions, settings};
 use crate::tabs::model::TabId;
-
-const EASYLIST: &str = include_str!("../../assets/filters/easylist.txt");
-const EASYPRIVACY: &str = include_str!("../../assets/filters/easyprivacy.txt");
 
 pub const KEY_ADBLOCK: &str = "privacy.adblock";
 pub const KEY_HTTPS_UPGRADE: &str = "privacy.https_upgrade";
 pub const KEY_GPC: &str = "privacy.gpc";
+/// `1` = ao abrir o Kite, apagar histórico, sessão e dados de sites (cookies, cache, storage).
+pub const KEY_CLEAR_ON_EXIT: &str = "privacy.clear_on_exit";
 
 /// Estado de privacidade, gerenciado pelo Tauri.
 pub struct Privacy {
-    engine: OnceLock<Engine>,
+    engine: RwLock<Option<Arc<Engine>>>,
+    clear_on_exit: AtomicBool,
+    /// Atualização das listas em andamento (evita duas ao mesmo tempo).
+    updating: AtomicBool,
     adblock: AtomicBool,
     https_upgrade: AtomicBool,
     gpc: AtomicBool,
@@ -38,6 +41,8 @@ pub struct Privacy {
     upgraded: Mutex<std::collections::HashMap<TabId, String>>,
     /// Sites `http://` que o usuário/fallback liberou (host), sem novo upgrade.
     http_ok: Mutex<HashSet<String>>,
+    /// Permissões decididas em abas privadas: valem até fechar o Kite e nunca vão ao banco.
+    session_permissions: Mutex<std::collections::HashMap<(String, &'static str), bool>>,
 }
 
 impl Privacy {
@@ -49,22 +54,59 @@ impl Privacy {
                 .unwrap_or(default)
         };
         Self {
-            engine: OnceLock::new(),
+            engine: RwLock::new(None),
+            clear_on_exit: AtomicBool::new(read(KEY_CLEAR_ON_EXIT, false)),
+            updating: AtomicBool::new(false),
             adblock: AtomicBool::new(read(KEY_ADBLOCK, true)),
             https_upgrade: AtomicBool::new(read(KEY_HTTPS_UPGRADE, true)),
             gpc: AtomicBool::new(read(KEY_GPC, true)),
             upgraded: Mutex::default(),
             http_ok: Mutex::default(),
+            session_permissions: Mutex::default(),
         }
     }
 
-    /// Monta o motor numa thread de fundo.
+    /// Monta o motor numa thread de fundo (listas em disco ou embutidas) e, se estiverem velhas,
+    /// atualiza e remonta.
     pub fn load_engine_in_background<R: Runtime>(app: &AppHandle<R>) {
         let app = app.clone();
         std::thread::spawn(move || {
-            let engine = build_engine();
-            let _ = app.state::<Privacy>().engine.set(engine);
+            let cache = crate::storage::data_dir(&app).map(|dir| lists::cache_dir(&dir));
+            let privacy = app.state::<Privacy>();
+            privacy.set_engine(build_engine(&lists::load(cache.as_deref())));
+            if let Some(cache) = cache
+                && lists::is_stale(&cache, std::time::SystemTime::now())
+            {
+                let _ = privacy.update_lists(&cache);
+            }
         });
+    }
+
+    fn set_engine(&self, engine: Engine) {
+        *self.engine.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(engine));
+    }
+
+    /// Baixa as listas novas e troca o motor. `Err` descreve a falha; nesse caso nada muda.
+    pub fn update_lists(&self, cache: &std::path::Path) -> Result<(), String> {
+        if self.updating.swap(true, Ordering::AcqRel) {
+            return Err("já há uma atualização em andamento".into());
+        }
+        let result = lists::update(cache).map(|()| {
+            self.set_engine(build_engine(&lists::load(Some(cache))));
+        });
+        self.updating.store(false, Ordering::Release);
+        result
+    }
+
+    pub fn clear_on_exit_on(&self) -> bool {
+        self.clear_on_exit.load(Ordering::Relaxed)
+    }
+
+    pub fn engine_ready(&self) -> bool {
+        self.engine
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 
     pub fn adblock_on(&self) -> bool {
@@ -84,7 +126,12 @@ impl Privacy {
         if !self.adblock_on() {
             return false;
         }
-        let Some(engine) = self.engine.get() else {
+        let Some(engine) = self
+            .engine
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
             return false;
         };
         Request::new(url, source, kind, "GET")
@@ -134,6 +181,37 @@ impl Privacy {
         }
     }
 
+    /// Decisão guardada para (`host`, `kind`): do banco, ou da memória se a aba é privada.
+    pub fn stored_permission(
+        &self,
+        db: &Db,
+        host: &str,
+        kind: &'static str,
+        private: bool,
+    ) -> Option<bool> {
+        if private
+            && let Some(&allowed) = lock(&self.session_permissions).get(&(host.to_owned(), kind))
+        {
+            return Some(allowed);
+        }
+        db.with(|c| permissions::get(c, host, kind)).ok().flatten()
+    }
+
+    pub fn remember_permission(
+        &self,
+        db: &Db,
+        host: &str,
+        kind: &'static str,
+        allowed: bool,
+        private: bool,
+    ) {
+        if private {
+            lock(&self.session_permissions).insert((host.to_owned(), kind), allowed);
+        } else {
+            let _ = db.with(|c| permissions::set(c, host, kind, allowed, now_ms()));
+        }
+    }
+
     /// A navegação carregou com sucesso: esquece a tentativa de upgrade.
     pub fn upgrade_succeeded(&self, id: TabId) {
         lock(&self.upgraded).remove(&id);
@@ -144,14 +222,14 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn build_engine() -> Engine {
+fn build_engine((easylist, easyprivacy): &(String, String)) -> Engine {
     let mut set = FilterSet::new(false);
     let options = ParseOptions {
         rule_types: RuleTypes::NetworkOnly,
         ..ParseOptions::default()
     };
-    set.add_filter_list(EASYLIST.to_owned(), options);
-    set.add_filter_list(EASYPRIVACY.to_owned(), options);
+    set.add_filter_list(easylist.clone(), options);
+    set.add_filter_list(easyprivacy.clone(), options);
     Engine::new_with_filter_set(set)
 }
 
@@ -173,53 +251,110 @@ pub fn https_upgrade(url: &str) -> Option<String> {
     (!is_local).then(|| format!("https://{rest}"))
 }
 
-fn host_of(url: &str) -> Option<String> {
+pub fn host_of(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
     let authority = rest.split(['/', '?', '#']).next()?;
     Some(authority.to_ascii_lowercase())
 }
 
-/// Opções que a UI mostra/edita.
+/// Permissões de site que o Kite trata (`kind` do WebView2 → nome estável guardado no banco).
+/// As demais seguem o padrão do WebView2.
+pub fn permission_kind(webview2_kind: i32) -> Option<&'static str> {
+    Some(match webview2_kind {
+        1 => "microphone",
+        2 => "camera",
+        3 => "geolocation",
+        4 => "notifications",
+        6 => "clipboard",
+        _ => return None,
+    })
+}
+
+/// Como a pergunta aparece ao usuário ("exemplo.com quer usar a câmera").
+pub fn permission_label(kind: &str) -> &'static str {
+    match kind {
+        "microphone" => "usar o microfone",
+        "camera" => "usar a câmera",
+        "geolocation" => "saber a sua localização",
+        "notifications" => "mostrar notificações",
+        "clipboard" => "ler a área de transferência",
+        _ => "usar um recurso do dispositivo",
+    }
+}
+
+/// Opções que a página de privacidade mostra/edita.
 #[derive(Debug, Clone, Copy, Serialize, serde::Deserialize)]
 pub struct PrivacySettings {
     pub adblock: bool,
     pub https_upgrade: bool,
     pub gpc: bool,
+    pub clear_on_exit: bool,
 }
 
-/// Registra o estado de privacidade (precisa do banco já aberto) e começa a montar o motor.
+impl Privacy {
+    pub fn settings(&self) -> PrivacySettings {
+        PrivacySettings {
+            adblock: self.adblock_on(),
+            https_upgrade: self.https_upgrade_on(),
+            gpc: self.gpc_on(),
+            clear_on_exit: self.clear_on_exit_on(),
+        }
+    }
+
+    /// Aplica na hora e grava.
+    pub fn apply_settings(&self, db: &Db, value: PrivacySettings) -> Result<(), String> {
+        self.adblock.store(value.adblock, Ordering::Relaxed);
+        self.https_upgrade
+            .store(value.https_upgrade, Ordering::Relaxed);
+        self.gpc.store(value.gpc, Ordering::Relaxed);
+        self.clear_on_exit
+            .store(value.clear_on_exit, Ordering::Relaxed);
+        db.with(|c| {
+            settings::set_bool(c, KEY_ADBLOCK, value.adblock)?;
+            settings::set_bool(c, KEY_HTTPS_UPGRADE, value.https_upgrade)?;
+            settings::set_bool(c, KEY_GPC, value.gpc)?;
+            settings::set_bool(c, KEY_CLEAR_ON_EXIT, value.clear_on_exit)
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Registra o estado de privacidade (precisa do banco já aberto), aplica "limpar ao sair" da
+/// execução anterior e começa a montar o motor. Roda antes de qualquer webview existir.
 pub fn setup<R: Runtime>(app: &tauri::App<R>) {
     let privacy = Privacy::from_db(&app.state::<Db>());
+    if privacy.clear_on_exit_on() {
+        clear_previous_session(app.handle());
+    }
     app.manage(privacy);
     Privacy::load_engine_in_background(app.handle());
 }
 
-#[tauri::command]
-pub fn privacy_settings(state: State<'_, Privacy>) -> PrivacySettings {
-    PrivacySettings {
-        adblock: state.adblock_on(),
-        https_upgrade: state.https_upgrade_on(),
-        gpc: state.gpc_on(),
-    }
-}
+/// Apaga o que "limpar dados ao sair" promete: histórico, sessão, favicons e os dados dos sites
+/// (a pasta do perfil do WebView2, que ainda não está em uso neste ponto do startup). Favoritos,
+/// downloads e configurações ficam.
+fn clear_previous_session<R: Runtime>(app: &AppHandle<R>) {
+    use crate::storage::{favicons, history, session};
 
-#[tauri::command]
-pub fn set_privacy_settings(
-    state: State<'_, Privacy>,
-    db: State<'_, Db>,
-    value: PrivacySettings,
-) -> Result<(), String> {
-    state.adblock.store(value.adblock, Ordering::Relaxed);
-    state
-        .https_upgrade
-        .store(value.https_upgrade, Ordering::Relaxed);
-    state.gpc.store(value.gpc, Ordering::Relaxed);
-    db.with(|c| {
-        settings::set_bool(c, KEY_ADBLOCK, value.adblock)?;
-        settings::set_bool(c, KEY_HTTPS_UPGRADE, value.https_upgrade)?;
-        settings::set_bool(c, KEY_GPC, value.gpc)
-    })
-    .map_err(|e| e.to_string())
+    let db = app.state::<Db>();
+    let cleared = db.with(|c| {
+        history::clear_since(c, None)?;
+        favicons::clear(c)?;
+        session::save(c, &[])
+    });
+    if let Err(error) = cleared {
+        eprintln!("não consegui limpar os dados ao sair: {error}");
+    }
+    // Em debug, `KITE_DATA_DIR` isola o banco mas não o perfil do WebView2: não mexer nele.
+    #[cfg(not(any(debug_assertions, feature = "bench")))]
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        let profile = dir.join("EBWebView");
+        if let Err(error) = std::fs::remove_dir_all(&profile)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("não consegui apagar os dados dos sites: {error}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -264,6 +399,35 @@ mod tests {
     }
 
     #[test]
+    fn permissions_are_remembered_per_site_and_private_ones_stay_in_memory() {
+        let db = Db::open_in_memory().unwrap();
+        let p = Privacy::from_db(&db);
+        assert_eq!(p.stored_permission(&db, "a.com", "camera", false), None);
+        p.remember_permission(&db, "a.com", "camera", true, false);
+        assert_eq!(
+            p.stored_permission(&db, "a.com", "camera", false),
+            Some(true)
+        );
+        assert_eq!(p.stored_permission(&db, "b.com", "camera", false), None);
+
+        p.remember_permission(&db, "c.com", "microphone", false, true);
+        assert_eq!(
+            p.stored_permission(&db, "c.com", "microphone", true),
+            Some(false)
+        );
+        // Nada de aba privada chega ao banco nem às abas normais.
+        assert_eq!(p.stored_permission(&db, "c.com", "microphone", false), None);
+    }
+
+    #[test]
+    fn only_known_permission_kinds_are_handled() {
+        assert_eq!(permission_kind(2), Some("camera"));
+        assert_eq!(permission_kind(4), Some("notifications"));
+        assert_eq!(permission_kind(0), None);
+        assert_eq!(permission_kind(9), None);
+    }
+
+    #[test]
     fn disabled_upgrade_does_nothing() {
         let p = privacy();
         p.https_upgrade.store(false, Ordering::Relaxed);
@@ -278,7 +442,7 @@ mod tests {
             "https://site.com/",
             "script"
         ));
-        let _ = p.engine.set(build_engine());
+        p.set_engine(build_engine(&lists::load(None)));
         assert!(p.should_block(
             "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
             "https://site.com/",

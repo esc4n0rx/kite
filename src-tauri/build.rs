@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "stop",
     "tabs_state",
     "new_tab",
+    "new_private_tab",
     "close_tab",
     "activate_tab",
     "move_tab",
@@ -45,8 +46,6 @@ const COMMANDS: &[&str] = &[
     "bookmark_remove",
     "bookmark_open",
     "shortcut",
-    "privacy_settings",
-    "set_privacy_settings",
 ];
 
 fn main() {

@@ -18,6 +18,8 @@ mod internal_style;
 pub mod lifecycle;
 pub mod model;
 mod newtab;
+mod privacy_api;
+mod privacy_page;
 
 use std::sync::Mutex;
 
@@ -45,6 +47,9 @@ pub fn internal_protocol<R: Runtime>(
     if let Some(response) = downloads_api::handle(app, token.as_str(), &request) {
         return response;
     }
+    if let Some(response) = privacy_api::handle(app, token.as_str(), &request) {
+        return response;
+    }
     let notify = || crate::favorites::notify(app);
     if let Some(response) = bookmarks_api::handle(&db, token.as_str(), &request, &notify) {
         return response;
@@ -53,6 +58,9 @@ pub fn internal_protocol<R: Runtime>(
         internal_style::FONT_PATH => internal_style::font_response(),
         "/downloads" => {
             newtab::html_response_csp(200, &downloads_page::html(token.as_str()), newtab::API_CSP)
+        }
+        "/privacy" => {
+            newtab::html_response_csp(200, &privacy_page::html(token.as_str()), newtab::API_CSP)
         }
         "/bookmarks" => {
             newtab::html_response_csp(200, &bookmarks_page::html(token.as_str()), newtab::API_CSP)
@@ -131,9 +139,11 @@ fn emit<R: Runtime>(app: &AppHandle<R>) {
 
 /// Manda o instantâneo das abas ao escritor (que agrupa e grava depois de ~1 s).
 fn save_session<R: Runtime>(app: &AppHandle<R>, snapshot: &TabsSnapshot) {
+    // Abas privadas nunca vão para o disco.
     let tabs = snapshot
         .tabs
         .iter()
+        .filter(|t| !t.private)
         .map(|t| SessionTab {
             url: t.url.clone(),
             title: t.title.clone(),
@@ -201,7 +211,7 @@ pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
 
 /// Páginas internas servidas pelo protocolo `kite://`. Em `Tab::url` aparecem como
 /// `kite://historico`; o WebView2 no Windows as pede como `http://kite.localhost/...`.
-const INTERNAL_PAGES: [&str; 3] = ["history", "bookmarks", "downloads"];
+const INTERNAL_PAGES: [&str; 4] = ["history", "bookmarks", "downloads", "privacy"];
 
 /// Endereço a mostrar para uma página interna (`None` = nova aba ou erro: omnibox vazio).
 pub fn internal_display_url(url: &str) -> Option<String> {
@@ -237,6 +247,14 @@ pub fn open_tab<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<TabId, Na
     Ok(id)
 }
 
+/// Cria uma aba privada (webview em modo InPrivate) e a ativa. Mesma regra de thread de
+/// [`open_tab`].
+pub fn open_private_tab<R: Runtime>(app: &AppHandle<R>, url: String) -> Result<TabId, NavError> {
+    let id = app.state::<TabManager>().lock().open_private(url.clone());
+    attach_webview(app, id, &url)?;
+    Ok(id)
+}
+
 /// Cria a webview de uma aba que já está no modelo; se falhar, tira a aba do modelo.
 fn attach_webview<R: Runtime>(app: &AppHandle<R>, id: TabId, url: &str) -> Result<(), NavError> {
     let built = (|| {
@@ -244,7 +262,8 @@ fn attach_webview<R: Runtime>(app: &AppHandle<R>, id: TabId, url: &str) -> Resul
             .get_window(window::MAIN_LABEL)
             .ok_or(NavError::NoContent)?;
         let rect = window::current_content_rect(&window)?;
-        nav::build_tab_webview(&window, id, webview_url(url), rect)?;
+        let private = read_tab(app, id, |t| t.private).unwrap_or(false);
+        nav::build_tab_webview(&window, id, webview_url(url), rect, private)?;
         Ok::<_, NavError>(())
     })();
     if built.is_err() {
@@ -431,6 +450,16 @@ pub async fn new_tab<R: Runtime>(
     open_tab(&app, resolve_input(input, engine)?)
 }
 
+/// Nova aba privada (`Ctrl+Shift+N`); `input` vazio abre a página de nova aba.
+#[tauri::command]
+pub async fn new_private_tab<R: Runtime>(
+    app: AppHandle<R>,
+    input: Option<String>,
+) -> Result<TabId, NavError> {
+    let engine = app.state::<omnibox::SearchEngineState>().get();
+    open_private_tab(&app, resolve_input(input, engine)?)
+}
+
 #[tauri::command]
 pub async fn close_tab<R: Runtime>(app: AppHandle<R>, id: TabId) {
     close(&app, id);
@@ -453,7 +482,11 @@ pub async fn duplicate_tab<R: Runtime>(app: AppHandle<R>, id: TabId) -> Result<(
     let Some(url) = read_tab(&app, id, |t| t.url.clone()) else {
         return Ok(());
     };
-    open_tab(&app, url).map(|_| ())
+    if read_tab(&app, id, |t| t.private).unwrap_or(false) {
+        open_private_tab(&app, url).map(|_| ())
+    } else {
+        open_tab(&app, url).map(|_| ())
+    }
 }
 
 #[tauri::command]
