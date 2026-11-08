@@ -26,7 +26,7 @@ Legenda: ⬜ pendente · 🟦 em andamento · ✅ concluída
 | # | Task | Entrega | Status |
 |---|---|---|---|
 | [T07](tasks/T07-downloads.md) | Downloads | Gerenciador, progresso, pasta padrão | ✅ |
-| [T08](tasks/T08-privacidade-seguranca.md) | Privacidade e segurança | Adblock, HTTPS, permissões, modo privado | ⬜ |
+| [T08](tasks/T08-privacidade-seguranca.md) | Privacidade e segurança | Adblock, HTTPS, permissões, modo privado | ✅ |
 | [T09](tasks/T09-ux-polish.md) | UX polish | Atalhos, command palette, temas, animações, sidebar | ⬜ |
 
 ## Fase 4: Extras e distribuição
