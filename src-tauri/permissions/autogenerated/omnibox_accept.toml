@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-omnibox-accept"
+description = "Enables the omnibox_accept command without any pre-configured scope."
+commands.allow = ["omnibox_accept"]
+
+[[permission]]
+identifier = "deny-omnibox-accept"
+description = "Denies the omnibox_accept command without any pre-configured scope."
+commands.deny = ["omnibox_accept"]

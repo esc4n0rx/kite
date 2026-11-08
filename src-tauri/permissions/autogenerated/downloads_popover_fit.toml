@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-downloads-popover-fit"
+description = "Enables the downloads_popover_fit command without any pre-configured scope."
+commands.allow = ["downloads_popover_fit"]
+
+[[permission]]
+identifier = "deny-downloads-popover-fit"
+description = "Denies the downloads_popover_fit command without any pre-configured scope."
+commands.deny = ["downloads_popover_fit"]
