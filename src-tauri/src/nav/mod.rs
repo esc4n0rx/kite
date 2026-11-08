@@ -14,6 +14,7 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, Window};
 
 use crate::omnibox;
+use crate::privacy::Privacy;
 use crate::storage::Writer;
 use crate::tabs::{self, INTERNAL_SCHEME, model::TabId};
 use crate::window::layout::Rect;
@@ -88,9 +89,23 @@ pub fn build_tab_webview<R: Runtime>(
             }
             let url = url.to_string();
             if !is_internal(&url) {
+                // HTTP → HTTPS: cancela esta navegação e abre a versão segura (com volta para
+                // HTTP se o site não falar HTTPS; ver `show_error`).
+                if let Some(https) = nav_app.state::<Privacy>().upgrade_target(id, &url)
+                    && let Ok(https) = https.parse::<Url>()
+                {
+                    let app = nav_app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(webview) = app.get_webview(&tabs::label(id)) {
+                            let _ = webview.navigate(https);
+                        }
+                    });
+                    return false;
+                }
                 tabs::update_tab(&nav_app, id, |t| {
                     t.navigate_to(url);
                     t.error = None;
+                    t.blocked = 0;
                 });
             } else if let Some(shown) = tabs::internal_display_url(&url) {
                 tabs::update_tab(&nav_app, id, |t| {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, ArrowRight, RotateCw, X } from "@lucide/svelte";
+  import { ArrowLeft, ArrowRight, RotateCw, ShieldCheck, X } from "@lucide/svelte";
   import Omnibox from "$lib/components/Omnibox.svelte";
   import IconButton from "$lib/components/ui/IconButton.svelte";
   import { nav } from "$lib/nav.svelte";
@@ -29,4 +29,13 @@
   {/if}
 
   <Omnibox />
+  {#if nav.blocked > 0}
+    <span
+      class="text-muted-foreground flex shrink-0 items-center gap-1 text-xs tabular-nums"
+      title="{nav.blocked} anúncios/rastreadores bloqueados nesta página"
+    >
+      <ShieldCheck class="size-3.5" strokeWidth={1.75} />
+      {nav.blocked}
+    </span>
+  {/if}
 </div>

@@ -36,6 +36,8 @@ pub struct Tab {
     pub can_go_forward: bool,
     /// Título do erro quando a página falhou (o Kite mostra a própria página de erro).
     pub error: Option<String>,
+    /// Requisições bloqueadas (anúncios/rastreadores) na página atual.
+    pub blocked: u32,
     /// Endereço de antes da última navegação: se ela virar um download, a aba volta para ele.
     #[serde(skip)]
     pub prev_url: Option<String>,
@@ -145,6 +147,7 @@ impl Tabs {
                 can_go_back: false,
                 can_go_forward: false,
                 error: None,
+                blocked: 0,
                 prev_url: None,
             });
         }
@@ -181,6 +184,7 @@ impl Tabs {
                 can_go_back: false,
                 can_go_forward: false,
                 error: None,
+                blocked: 0,
                 prev_url: None,
             },
         );

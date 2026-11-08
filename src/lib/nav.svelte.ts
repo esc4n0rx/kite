@@ -8,6 +8,7 @@ class Nav {
   loading = $derived(tabs.active?.loading ?? false);
   canGoBack = $derived(tabs.active?.can_go_back ?? false);
   canGoForward = $derived(tabs.active?.can_go_forward ?? false);
+  blocked = $derived(tabs.active?.blocked ?? 0);
   error = $derived(tabs.active?.error ?? null);
 
   navigate = (input: string) => invoke("navigate", { input });

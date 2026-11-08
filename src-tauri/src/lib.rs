@@ -87,6 +87,7 @@ pub fn run() {
         .setup(move |app| {
             storage::setup(app);
             downloads::setup(app);
+            privacy::setup(app);
             startup_phase("banco aberto");
             app.manage(tabs::InternalToken::generate());
             window::setup(app)?;
@@ -143,6 +144,8 @@ pub fn run() {
             favorites::bookmark_remove,
             favorites::bookmark_open,
             shortcuts::shortcut,
+            privacy::privacy_settings,
+            privacy::set_privacy_settings,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

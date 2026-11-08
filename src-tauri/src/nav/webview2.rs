@@ -16,6 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ME
 use windows_core::{BOOL, HSTRING, Interface};
 
 use super::error_page::{self, ErrorKind};
+use crate::privacy::Privacy;
 use crate::shortcuts;
 use crate::storage::{Writer, favicons, history};
 use crate::tabs::{self, model::TabId};
@@ -42,6 +43,7 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                 Ok(())
             }));
             let mut token = 0i64;
+            crate::privacy::webview2::attach(&core, &app, id);
             let _ = core.add_HistoryChanged(&history, &mut token);
 
             let completed_app = app.clone();
@@ -54,9 +56,15 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                     let mut success = BOOL(1);
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
                     if args.IsSuccess(&mut success).is_err() || success.as_bool() {
+                        completed_app.state::<Privacy>().upgrade_succeeded(id);
                         return Ok(());
                     }
                     let _ = args.WebErrorStatus(&mut status);
+                    // Upgrade para HTTPS que falhou: volta ao `http://` original.
+                    if let Some(original) = failed_upgrade(&completed_app, id, &core) {
+                        navigate_to(&core, &original);
+                        return Ok(());
+                    }
                     show_error(
                         &completed_app,
                         id,
@@ -127,6 +135,28 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
     });
     if let Err(error) = result {
         eprintln!("não consegui ligar os eventos do WebView2: {error}");
+    }
+}
+
+/// A navegação que acabou de falhar era um upgrade `http` → `https`? Devolve o `http://` original.
+unsafe fn failed_upgrade<R: Runtime>(
+    app: &AppHandle<R>,
+    id: TabId,
+    core: &ICoreWebView2,
+) -> Option<String> {
+    let mut uri = windows_core::PWSTR::null();
+    // SAFETY: ponteiro para local válido; `take_pwstr` libera a string do WebView2.
+    let current = unsafe {
+        core.Source(&mut uri).ok()?;
+        webview2_com::take_pwstr(uri)
+    };
+    app.state::<Privacy>().downgrade_after_failure(id, &current)
+}
+
+fn navigate_to(core: &ICoreWebView2, url: &str) {
+    // SAFETY: `core` é válido neste callback; o HSTRING vive até o fim da chamada.
+    unsafe {
+        let _ = core.Navigate(&HSTRING::from(url));
     }
 }
 

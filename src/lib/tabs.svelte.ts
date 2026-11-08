@@ -13,6 +13,8 @@ export interface Tab {
   can_go_forward: boolean;
   /** Título do erro quando a página falhou; `null` quando está tudo bem. */
   error: string | null;
+  /** Anúncios/rastreadores bloqueados na página atual. */
+  blocked: number;
 }
 
 interface TabsSnapshot {
