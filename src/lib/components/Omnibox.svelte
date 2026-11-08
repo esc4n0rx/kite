@@ -145,7 +145,10 @@
     placeholder={pretty ? "" : "Buscar ou digitar endereço"}
     spellcheck="false"
     autocomplete="off"
-    class="h-7 w-full rounded-md bg-control px-3 text-center text-body text-fg focus-ring transition-colors outline-none select-text placeholder:text-fg-3 hover:bg-control-hover focus:text-left"
+    class={cn(
+      "h-7 w-full rounded-md bg-control px-3 text-center text-body text-fg focus-ring transition-colors outline-none select-text placeholder:text-fg-3 hover:bg-control-hover focus:text-left",
+      tabs.active?.private && "ring-1 ring-private/50",
+    )}
   />
   {#if pretty && parts}
     <!-- Domínio em destaque + cadeado; clicar passa para o campo (que mostra a URL completa). -->
@@ -173,13 +176,15 @@
     </div>
   {/if}
   {#if tabs.active?.private && !editing}
-    <span
-      class="pointer-events-none absolute inset-y-0 left-3 flex items-center gap-1 text-xs text-fg-3"
-      title="Aba privada: nada é salvo no histórico"
-    >
-      <VenetianMask class="size-3.5" strokeWidth={1.75} />
-      Privada
-    </span>
+    {#key tabs.active.id}
+      <span
+        class="private-pop pointer-events-none absolute top-1/2 left-3 flex h-5 -translate-y-1/2 items-center gap-1 rounded-full bg-private/15 px-2 text-xs font-medium text-private"
+        title="Aba privada: nada é salvo no histórico"
+      >
+        <VenetianMask class="size-3.5" strokeWidth={1.75} />
+        Privada
+      </span>
+    {/key}
   {/if}
   {#if parts && !editing}
     <button

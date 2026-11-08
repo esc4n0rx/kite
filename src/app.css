@@ -61,6 +61,7 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --color-info: var(--info);
+  --color-private: var(--private);
 
   --color-traffic-close: var(--traffic-close);
   --color-traffic-minimize: var(--traffic-minimize);
@@ -126,6 +127,7 @@
   --warning: #ffd60a;
   --danger: #ff453a;
   --info: #64d2ff;
+  --private: #b794f6;
 
   --elev-card: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 8px 24px rgb(0 0 0 / 0.35);
   --elev-popover: 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 12px 32px rgb(0 0 0 / 0.5);
@@ -133,6 +135,8 @@
 
 [data-theme="light"] {
   color-scheme: light;
+
+  --private: #7c4dcc;
 
   --accent: #1d1d1f;
   --accent-hover: color-mix(in srgb, var(--accent) 82%, white);
@@ -233,6 +237,35 @@ html[data-corners="css"]:not([data-maximized="true"]) #app {
   }
   to {
     transform: translateX(300%);
+  }
+}
+
+/* Entrada no modo privado: uma linha roxa varre o topo da janela e o selo "Privada" salta. */
+.private-sweep {
+  transform-origin: left;
+  animation: private-sweep 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes private-sweep {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+.private-pop {
+  animation: private-pop 0.5s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+@keyframes private-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 

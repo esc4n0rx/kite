@@ -20,6 +20,7 @@ pub mod model;
 mod newtab;
 mod privacy_api;
 mod privacy_page;
+mod private_page;
 
 use std::sync::Mutex;
 
@@ -59,6 +60,7 @@ pub fn internal_protocol<R: Runtime>(
         "/downloads" => {
             newtab::html_response_csp(200, &downloads_page::html(token.as_str()), newtab::API_CSP)
         }
+        "/private" => newtab::html_response(200, &private_page::html()),
         "/privacy" => {
             newtab::html_response_csp(200, &privacy_page::html(token.as_str()), newtab::API_CSP)
         }
@@ -225,7 +227,7 @@ pub fn internal_display_url(url: &str) -> Option<String> {
 }
 
 /// URL guardada para a página de nova aba: vazia, para o omnibox ficar limpo.
-fn webview_url(url: &str) -> WebviewUrl {
+fn webview_url(url: &str, private: bool) -> WebviewUrl {
     if let Some(page) = url.strip_prefix("kite://") {
         let page = page.trim_start_matches("localhost/");
         if let Ok(url) = format!("kite://localhost/{page}").parse() {
@@ -234,6 +236,7 @@ fn webview_url(url: &str) -> WebviewUrl {
     }
     match url.parse::<Url>() {
         Ok(url) if !url.as_str().is_empty() => WebviewUrl::External(url),
+        _ if private => WebviewUrl::CustomProtocol(private_page::url()),
         _ => WebviewUrl::CustomProtocol(newtab::url()),
     }
 }
@@ -263,7 +266,7 @@ fn attach_webview<R: Runtime>(app: &AppHandle<R>, id: TabId, url: &str) -> Resul
             .ok_or(NavError::NoContent)?;
         let rect = window::current_content_rect(&window)?;
         let private = read_tab(app, id, |t| t.private).unwrap_or(false);
-        nav::build_tab_webview(&window, id, webview_url(url), rect, private)?;
+        nav::build_tab_webview(&window, id, webview_url(url, private), rect, private)?;
         Ok::<_, NavError>(())
     })();
     if built.is_err() {

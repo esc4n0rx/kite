@@ -312,13 +312,14 @@
           class={cn(
             "group relative flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md px-3 text-body focus-ring transition-colors",
             active ? "bg-control-hover text-fg" : "text-fg-2 hover:bg-control",
+            tab.private && "shadow-[inset_2px_0_0_var(--color-private)]",
             resting(tab) && "opacity-55",
             dragging?.id === tab.id && "z-10 shadow-card",
           )}
         >
           {#if tab.private}
             <VenetianMask
-              class="size-4 shrink-0 text-fg-2"
+              class="size-4 shrink-0 text-private"
               strokeWidth={1.75}
               aria-label="Aba privada"
             />

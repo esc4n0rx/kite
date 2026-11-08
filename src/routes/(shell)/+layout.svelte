@@ -67,6 +67,15 @@
       {notice.message}
     </div>
   {/if}
+  {#if tabs.active?.private}
+    <!-- `{#key}`: a animação recomeça a cada vez que se entra numa aba privada. -->
+    {#key tabs.active.id}
+      <div
+        aria-hidden="true"
+        class="private-sweep pointer-events-none absolute inset-x-0 top-0 z-40 h-0.5 bg-linear-to-r from-private/0 via-private to-private/0"
+      ></div>
+    {/key}
+  {/if}
   <TitleBar>
     <Toolbar />
   </TitleBar>
