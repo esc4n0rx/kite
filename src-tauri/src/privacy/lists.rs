@@ -72,6 +72,14 @@ pub fn is_stale(cache: &Path, now: SystemTime) -> bool {
 pub fn update(cache: &Path) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
+        // O `ureq` usa `rustls` por padrão, mas só `native-tls` (Schannel) está compilado.
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                // Certificados raiz do próprio Windows (o conjunto embutido do ureq o Schannel recusa).
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .into();
     let mut downloaded = Vec::new();
@@ -155,6 +163,19 @@ mod tests {
         let now = SystemTime::now();
         assert!(!is_stale(&dir, now));
         assert!(is_stale(&dir, now + MAX_AGE + Duration::from_secs(60)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Usa a rede: `cargo test -- --ignored`. Pegou um pânico real de configuração de TLS.
+    #[test]
+    #[ignore = "precisa de internet"]
+    fn downloads_the_real_lists_over_https() {
+        let dir = std::env::temp_dir().join(format!("kite-lists-net-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        update(&dir).unwrap();
+        let (easylist, easyprivacy) = load(Some(&dir));
+        assert!(looks_valid(&easylist) && looks_valid(&easyprivacy));
+        assert!(updated_at_ms(&dir).is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -76,8 +76,9 @@ impl Privacy {
             privacy.set_engine(build_engine(&lists::load(cache.as_deref())));
             if let Some(cache) = cache
                 && lists::is_stale(&cache, std::time::SystemTime::now())
+                && let Err(error) = privacy.update_lists(&cache)
             {
-                let _ = privacy.update_lists(&cache);
+                eprintln!("não consegui atualizar as listas de filtros: {error}");
             }
         });
     }
