@@ -17,6 +17,10 @@
 \* a meta original dizia "RAM do shell < 80 MB" e misturava o app com os processos do WebView2;
 o app sozinho cumpre com folga, e a infraestrutura do WebView2 não é controlável.
 
+> ⚠️ **Pendente:** as metas acima foram medidas **antes** do adblock (T08), do wallpaper e das
+> dependências `adblock`/`ureq`/`image`. Refazer o bench e registrar em `docs/benchmarks/`
+> (ver `docs/PENDENCIAS.md`).
+
 ## Como medir
 - **Release com harness**: `npm run tauri build -- --no-bundle --features bench`, depois
   `powershell -File scripts/bench.ps1 -Exe src-tauri/target/release/kite.exe`: roda os cenários

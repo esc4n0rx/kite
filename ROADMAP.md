@@ -27,7 +27,7 @@ Legenda: ⬜ pendente · 🟦 em andamento · ✅ concluída
 |---|---|---|---|
 | [T07](tasks/T07-downloads.md) | Downloads | Gerenciador, progresso, pasta padrão | ✅ |
 | [T08](tasks/T08-privacidade-seguranca.md) | Privacidade e segurança | Adblock, HTTPS, permissões, modo privado | ✅ |
-| [T09](tasks/T09-ux-polish.md) | UX polish | Atalhos, command palette, temas, animações, sidebar | ⬜ |
+| [T09](tasks/T09-ux-polish.md) | UX polish | Atalhos, command palette, temas, animações, sidebar | 🟦 |
 
 ## Fase 4: Extras e distribuição
 | # | Task | Entrega | Status |
@@ -35,6 +35,8 @@ Legenda: ⬜ pendente · 🟦 em andamento · ✅ concluída
 | [T10](tasks/T10-extras.md) | Recursos extras | Find in page, zoom, devtools, modo leitura | ⬜ |
 | [T11](tasks/T11-configuracoes-import.md) | Configurações e importação | Página de settings, importar de outros browsers | ⬜ |
 | [T12](tasks/T12-build-release.md) | Build e release | Instaladores, auto-update, assinatura, CI/CD | ⬜ |
+
+> 📌 Pendências e roteiro de retomada em [`docs/PENDENCIAS.md`](docs/PENDENCIAS.md).
 
 ## Dependências
 ```

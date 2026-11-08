@@ -74,6 +74,18 @@ Tauri 2.12.3 (feature `unstable`) · wry 0.57.0 · Rust 1.98.1 · Node 24.21.0 �
 | 2026-10-11 | Frontend do shell em **Svelte** (não React) | Menor peso/RAM no shell; estilo do PadGaming é Tailwind + tokens CSS, portável. Equivalentes: `bits-ui`, `svelte-sonner` |
 | 2026-10-11 | Estilo visual baseado no PadGaming (ver `docs/DESIGN.md`), paleta própria | Estilo desejado já validado |
 
+## Decisões da fase de privacidade e polimento (2026-11)
+| Data | Decisão | Motivo |
+|---|---|---|
+| 2026-11-08 | Comandos do app com **ACL explícita** (`build.rs` `COMMANDS` + `capabilities/default.json`), só `shell`/`overlay` | Não depender do comportamento padrão do Tauri para páginas remotas; falha segura (comando novo é negado até ser liberado) |
+| 2026-11-08 | Adblock com a crate `adblock`, **só regras de rede**, motor montado em thread de fundo; listas embutidas + cópia atualizada em disco (7 dias) | RAM e startup: regras cosméticas custam parse e memória; nunca atrasa a primeira página |
+| 2026-11-08 | `ureq` com `native-tls` e **raízes do sistema** | O padrão `rustls` não está compilado (pânico) e as raízes embutidas do `ureq` são recusadas pelo Schannel |
+| 2026-11-08 | Modo privado = **aba** InPrivate (`incognito(true)`), nunca descartada, fora da sessão e do histórico | Mais simples que janela separada; ainda falta validar isolamento de cookies |
+| 2026-11-08 | Permissões de site guardadas no SQLite (`site_permissions`); em aba privada só na memória | Decisão explícita do usuário vale entre sessões, mas aba privada não deixa rastro |
+| 2026-11-08 | **Tela inicial desenhada pelo shell**; a webview da aba em branco fica escondida (`Tab::shows_shell_page`) | O wallpaper precisa ser uma camada única atrás da barra lateral (que o desfoca); a barra lateral e a webview da aba são HWNDs distintos e a webview filha não compõe transparência sobre o shell |
+| 2026-11-08 | Wallpaper reduzido a 2560×1600 e regravado como JPEG; servido só com token | Limita disco e a RAM da imagem decodificada; páginas web não leem a imagem |
+| 2026-11-08 | Erros HTTP 4xx/5xx tratados como erro de navegação com texto próprio | O WebView2 os reporta como falha "desconhecida" (código 0) e a tela genérica enganava |
+
 ## Resultado do spike multi-webview (T02, 2026-10-11): **GO**
 Validado no Windows 11 (WebView2): a janela é criada em Rust (`WindowBuilder`), com a webview `shell` (UI, transparente, cobre a janela inteira) e a `content` (páginas) por cima no retângulo abaixo da barra. `Resized` → `relayout` reposiciona as duas sem flicker perceptível; histórico, título, carregamento e falhas de navegação chegam por eventos.
 
