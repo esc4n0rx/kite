@@ -238,7 +238,7 @@
 
 <aside
   class={cn(
-    "flex shrink-0 flex-col gap-3 overflow-hidden bg-sidebar px-2 pb-2 transition-[width] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)]",
+    "wp-glass flex shrink-0 flex-col gap-3 overflow-hidden bg-sidebar px-2 pb-2 transition-[width] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)]",
     sidebar.collapsed ? "w-[56px]" : "w-[220px]",
   )}
   aria-label="Barra lateral"

@@ -46,6 +46,13 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// A tela inicial (aba em branco) é desenhada pelo próprio shell, por cima do wallpaper: a
+    /// webview da aba fica escondida enquanto isso for verdade. Aba privada tem a página própria
+    /// (webview) e uma aba com erro mostra a página de erro.
+    pub fn shows_shell_page(&self) -> bool {
+        self.url.is_empty() && !self.private && self.error.is_none()
+    }
+
     /// Registra o endereço de uma navegação nova, guardando o anterior.
     pub fn navigate_to(&mut self, url: String) {
         if self.url != url {
@@ -404,6 +411,28 @@ mod tests {
 
         tabs.close(private);
         assert!(tabs.reopen().is_none());
+    }
+
+    #[test]
+    fn a_blank_normal_tab_is_drawn_by_the_shell() {
+        let mut tabs = Tabs::default();
+        let blank = tabs.open(String::new());
+        let site = tabs.open("https://a.com".into());
+        let private = tabs.open_private(String::new());
+        assert!(tabs.get(blank).unwrap().shows_shell_page());
+        assert!(!tabs.get(site).unwrap().shows_shell_page());
+        assert!(
+            !tabs.get(private).unwrap().shows_shell_page(),
+            "privada tem página própria"
+        );
+        // Navegar tira a aba da tela inicial; um erro também.
+        tabs.update(blank, |t| t.url = "https://b.com".into());
+        assert!(!tabs.get(blank).unwrap().shows_shell_page());
+        tabs.update(blank, |t| {
+            t.url.clear();
+            t.error = Some("x".into());
+        });
+        assert!(!tabs.get(blank).unwrap().shows_shell_page());
     }
 
     #[test]

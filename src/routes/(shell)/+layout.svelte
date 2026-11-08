@@ -11,6 +11,8 @@
   import { notice } from "$lib/notice.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { tabs } from "$lib/tabs.svelte";
+  import { wallpaper } from "$lib/wallpaper.svelte";
+  import NewTab from "$lib/components/NewTab.svelte";
   import { windowState } from "$lib/windowState.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -35,6 +37,7 @@
   onMount(() => {
     // Dois quadros depois da montagem a UI já foi pintada: marca "janela utilizável" (medição).
     requestAnimationFrame(() => requestAnimationFrame(() => void invoke("shell_ready")));
+    void wallpaper.load();
     const stopWindow = windowState.watch();
     const stopTabs = tabs.watch();
     const stopBookmarks = bookmarks.watch();
@@ -57,7 +60,21 @@
 
 <svelte:window {onkeydown} />
 
-<div class="relative flex h-full flex-col">
+<div
+  class="relative isolate flex h-full flex-col"
+  data-wallpaper={wallpaper.active ? "" : undefined}
+  style:--wp-blur="{wallpaper.info.blur}px"
+>
+  {#if wallpaper.info.url}
+    <!-- Wallpaper: uma camada só, atrás da barra lateral (que o desfoca) e da tela inicial. -->
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-0 -z-10 bg-cover bg-center"
+      style:background-image={`url("${wallpaper.info.url}")`}
+    >
+      <div class="absolute inset-0" style:background="rgb(0 0 0 / {wallpaper.info.dim}%)"></div>
+    </div>
+  {/if}
   <!-- Aviso temporário na barra de título: o Toaster fica atrás das páginas, este não. -->
   {#if notice.message}
     <div
@@ -88,6 +105,9 @@
           <div class="loading-bar absolute inset-y-0 w-1/3 rounded-full bg-accent"></div>
         {/if}
       </div>
+      {#if tabs.showsNewTab}
+        <NewTab />
+      {/if}
       {@render children()}
     </main>
   </div>

@@ -29,6 +29,7 @@ rfd = "0.15"
 rusqlite = { version = "0.37", features = ["bundled"] }
 adblock = { version = "0.13.5", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

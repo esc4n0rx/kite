@@ -93,6 +93,20 @@ pub fn recent(conn: &Connection, limit: usize, offset: usize) -> Result<Vec<Hist
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Os sites mais visitados, um por host (a página mais visitada de cada um), para a tela inicial.
+pub fn top_sites(conn: &Connection, limit: usize) -> Result<Vec<HistoryEntry>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT url, title, visit_count, last_visit, host FROM (
+             SELECT url, title, visit_count, last_visit, host,
+                    ROW_NUMBER() OVER (PARTITION BY host ORDER BY visit_count DESC, last_visit DESC) AS rn,
+                    SUM(visit_count) OVER (PARTITION BY host) AS total
+             FROM history WHERE host != ''
+         ) WHERE rn = 1 ORDER BY total DESC, last_visit DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map(params![limit as i64], entry)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sort {
@@ -243,6 +257,29 @@ mod tests {
 
     fn recent_all(db: &Db) -> Vec<HistoryEntry> {
         db.with(|c| recent(c, 50, 0)).unwrap()
+    }
+
+    #[test]
+    fn top_sites_groups_by_host_and_ranks_by_total_visits() {
+        let db = Db::open_in_memory().unwrap();
+        // a.com: 3 visitas no total (2 + 1); b.com: 2; c.com: 1.
+        for (url, at) in [
+            ("https://a.com/x", 1),
+            ("https://a.com/x", 2),
+            ("https://a.com/y", 3),
+            ("https://www.b.com/", 4),
+            ("https://b.com/", 5),
+            ("https://c.com/", 6),
+        ] {
+            visit(&db, url, "", at);
+        }
+        let top = db.with(|c| top_sites(c, 2)).unwrap();
+        let hosts: Vec<_> = top.iter().map(|e| e.host.as_str()).collect();
+        assert_eq!(hosts, ["a.com", "b.com"]);
+        assert_eq!(
+            top[0].url, "https://a.com/x",
+            "a página mais visitada do host"
+        );
     }
 
     #[test]

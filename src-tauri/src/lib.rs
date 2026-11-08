@@ -10,6 +10,7 @@ mod shortcuts;
 mod storage;
 mod tabs;
 mod updater;
+mod wallpaper;
 mod window;
 
 use std::sync::OnceLock;
@@ -140,6 +141,11 @@ pub fn run() {
             tabs::lifecycle::set_tab_timers,
             storage::clear_browsing_data,
             storage::forget_visit,
+            storage::top_sites,
+            wallpaper::wallpaper_info,
+            wallpaper::wallpaper_choose,
+            wallpaper::wallpaper_clear,
+            wallpaper::set_wallpaper_style,
             favorites::bookmarks_bar,
             favorites::bookmark_toggle,
             favorites::bookmark_remove,

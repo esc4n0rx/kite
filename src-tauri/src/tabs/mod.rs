@@ -48,6 +48,9 @@ pub fn internal_protocol<R: Runtime>(
     if let Some(response) = downloads_api::handle(app, token.as_str(), &request) {
         return response;
     }
+    if request.uri().path() == crate::wallpaper::PATH {
+        return crate::wallpaper::respond(app, &request);
+    }
     if let Some(response) = privacy_api::handle(app, token.as_str(), &request) {
         return response;
     }
@@ -157,12 +160,19 @@ fn save_session<R: Runtime>(app: &AppHandle<R>, snapshot: &TabsSnapshot) {
 
 /// Altera uma aba e avisa a UI. Ignora abas que já não existem (eventos tardios).
 pub fn update_tab<R: Runtime>(app: &AppHandle<R>, id: TabId, change: impl FnOnce(&mut Tab)) {
-    let changed = app
-        .state::<TabManager>()
-        .lock()
-        .update(id, change)
-        .is_some();
+    let (changed, flipped) = {
+        let tabs = app.state::<TabManager>();
+        let mut guard = tabs.lock();
+        let before = guard.get(id).map(Tab::shows_shell_page);
+        let changed = guard.update(id, change).is_some();
+        let after = guard.get(id).map(Tab::shows_shell_page);
+        (changed, before != after)
+    };
     if changed {
+        // Entrou ou saiu da tela inicial do shell: mostra/esconde a webview da aba.
+        if flipped {
+            sync_visibility(app);
+        }
         emit(app);
     }
 }
@@ -187,14 +197,26 @@ pub fn active_webview<R: Runtime>(app: &AppHandle<R>) -> Result<(TabId, Webview<
     Ok((id, webview))
 }
 
-/// Mostra só a webview da aba ativa. Idempotente: chamada depois de qualquer mudança.
+/// A aba ativa está mostrando a tela inicial do shell (sem webview visível)?
+fn active_shows_shell_page<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let tabs = app.state::<TabManager>();
+    let guard = tabs.lock();
+    guard
+        .active()
+        .and_then(|id| guard.get(id))
+        .is_some_and(Tab::shows_shell_page)
+}
+
+/// Mostra só a webview da aba ativa (e nenhuma, se ela mostra a tela inicial do shell).
+/// Idempotente: chamada depois de qualquer mudança.
 fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
     let active = app.state::<TabManager>().lock().active();
+    let shell_page = active_shows_shell_page(app);
     for (name, webview) in app.webviews() {
         let Some(id) = id_from_label(&name) else {
             continue;
         };
-        let result = if Some(id) == active {
+        let result = if Some(id) == active && !shell_page {
             webview.show()
         } else {
             webview.hide()
@@ -206,6 +228,10 @@ fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
+    // Na tela inicial do shell quem recebe o foco é o próprio shell (omnibox).
+    if active_shows_shell_page(app) {
+        return;
+    }
     if let Ok((_, webview)) = active_webview(app) {
         let _ = webview.set_focus();
     }

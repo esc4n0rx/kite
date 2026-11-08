@@ -45,7 +45,7 @@
   Barra superior de 44px: arrasta a janela e o duplo clique maximiza/restaura (o Tauri já trata o
   duplo clique em `data-tauri-drag-region`; não repetir aqui, senão alterna duas vezes).
 -->
-<header data-tauri-drag-region class="relative flex h-[44px] shrink-0 items-center px-4">
+<header data-tauri-drag-region class="wp-scrim relative flex h-[44px] shrink-0 items-center px-4">
   <div class="group flex items-center gap-2">
     {#each lights as light (light.label)}
       <button

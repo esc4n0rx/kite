@@ -31,6 +31,11 @@ class Tabs {
 
   active = $derived(this.list.find((tab) => tab.id === this.activeId));
 
+  /** A aba ativa está em branco: o shell desenha a tela inicial (a webview fica escondida). */
+  showsNewTab = $derived(
+    !!this.active && !this.active.private && !this.active.url && !this.active.error,
+  );
+
   /** Lê o estado atual e passa a ouvir mudanças; devolve a função que para. */
   watch(): () => void {
     let disposed = false;

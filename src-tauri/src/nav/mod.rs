@@ -138,7 +138,13 @@ pub fn build_tab_webview<R: Runtime>(
             });
         })
         .on_document_title_changed(move |_, title| {
-            if !private && let Some(url) = tabs::read_tab(&title_app, id, |t| t.url.clone()) {
+            // Aba privada não grava nada; e o título da página de erro do Kite (que aparece com o
+            // endereço do site que falhou) não pode virar o título desse site no histórico.
+            let recordable = tabs::read_tab(&title_app, id, |t| {
+                (!private && t.error.is_none()).then(|| t.url.clone())
+            })
+            .flatten();
+            if let Some(url) = recordable {
                 title_app.state::<Writer>().title(&url, &title);
             }
             tabs::update_tab(&title_app, id, |t| t.title = title);

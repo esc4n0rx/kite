@@ -78,6 +78,40 @@ pub fn clear_browsing_data(
     .map_err(|e| e.to_string())
 }
 
+/// Um atalho da tela inicial.
+#[derive(serde::Serialize)]
+pub struct TopSite {
+    pub url: String,
+    pub title: String,
+    pub host: String,
+    /// Ícone em cache, como `data:` URI.
+    pub favicon: Option<String>,
+}
+
+/// Sites mais visitados para a tela inicial.
+#[tauri::command]
+pub fn top_sites(
+    db: tauri::State<'_, Db>,
+    limit: usize,
+) -> std::result::Result<Vec<TopSite>, String> {
+    db.with(|conn| {
+        let now = now_ms();
+        Ok(history::top_sites(conn, limit.min(24))?
+            .into_iter()
+            .map(|entry| TopSite {
+                favicon: favicons::get(conn, &entry.host, now)
+                    .ok()
+                    .flatten()
+                    .map(|icon| icon.data_uri()),
+                url: entry.url,
+                title: entry.title,
+                host: entry.host,
+            })
+            .collect())
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// Esquece uma página do histórico.
 #[tauri::command]
 pub fn forget_visit(db: tauri::State<'_, Db>, url: String) -> std::result::Result<(), String> {
