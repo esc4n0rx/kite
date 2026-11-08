@@ -132,7 +132,7 @@
 <div data-tauri-drag-region class="relative mx-auto w-full max-w-xl pl-2">
   <input
     bind:this={input}
-    value={editing ? draft : pretty ? "" : nav.url}
+    value={editing ? draft : pretty || nav.error ? "" : nav.url}
     {oninput}
     {onfocus}
     {onblur}
@@ -142,7 +142,7 @@
     aria-expanded={editing && count > 0}
     aria-controls="omnibox-suggestions"
     aria-label="Endereço ou busca"
-    placeholder={pretty ? "" : "Buscar ou digitar endereço"}
+    placeholder={pretty || nav.error ? "" : "Buscar ou digitar endereço"}
     spellcheck="false"
     autocomplete="off"
     class={cn(

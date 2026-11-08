@@ -5,6 +5,7 @@ use tauri::{AppHandle, Manager, Runtime, Webview};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
     ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_15,
+    ICoreWebView2NavigationCompletedEventArgs2,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
@@ -60,17 +61,24 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                         return Ok(());
                     }
                     let _ = args.WebErrorStatus(&mut status);
+                    let mut http_status = 0i32;
+                    if let Ok(args2) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                        let _ = args2.HttpStatusCode(&mut http_status);
+                    }
+                    eprintln!(
+                        "navegação falhou: aba {id}, código do WebView2 {}, HTTP {http_status}, endereço {}",
+                        status.0,
+                        tabs::read_tab(&completed_app, id, |t| t.url.clone()).unwrap_or_default()
+                    );
                     // Upgrade para HTTPS que falhou: volta ao `http://` original.
                     if let Some(original) = failed_upgrade(&completed_app, id, &core) {
                         navigate_to(&core, &original);
                         return Ok(());
                     }
-                    show_error(
-                        &completed_app,
-                        id,
-                        &core,
-                        ErrorKind::from_webview2(status.0),
-                    );
+                    // Erro HTTP sem corpo chega como falha "desconhecida": o status explica melhor.
+                    let kind = ErrorKind::from_http(http_status)
+                        .unwrap_or_else(|| ErrorKind::from_webview2(status.0));
+                    show_error(&completed_app, id, &core, kind);
                     Ok(())
                 }));
             let _ = core.add_NavigationCompleted(&completed, &mut token);

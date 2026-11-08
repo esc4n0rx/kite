@@ -17,6 +17,12 @@ pub enum ErrorKind {
     ConnectionLost,
     /// O usuário cancelou ou navegou para outro lugar: não mostra página.
     Canceled,
+    /// O servidor respondeu 401/403/429: o site recusou o pedido.
+    Refused,
+    /// O servidor respondeu 404/410.
+    NotFound,
+    /// O servidor respondeu 5xx.
+    ServerError,
     Other,
 }
 
@@ -31,6 +37,18 @@ impl ErrorKind {
             13 => Self::HostNotFound,
             14 => Self::Canceled,
             _ => Self::Other,
+        }
+    }
+
+    /// Erro HTTP (`>= 400`) que o WebView2 reporta como falha de navegação (código 0), em geral
+    /// porque o servidor não mandou corpo. Sem isso o usuário veria "algo deu errado" para um
+    /// 403 ou 404 que, na verdade, tem explicação.
+    pub fn from_http(status: i32) -> Option<Self> {
+        match status {
+            401 | 403 | 429 => Some(Self::Refused),
+            404 | 410 => Some(Self::NotFound),
+            500..=599 => Some(Self::ServerError),
+            _ => None,
         }
     }
 
@@ -55,6 +73,18 @@ impl ErrorKind {
             ),
             Self::ConnectionLost => ("A conexão foi interrompida", "Tente recarregar a página."),
             Self::Canceled => ("Carregamento cancelado", ""),
+            Self::Refused => (
+                "O site recusou o acesso",
+                "O servidor bloqueou este pedido. Alguns sites barram certos navegadores, redes ou bloqueadores.",
+            ),
+            Self::NotFound => (
+                "Página não encontrada",
+                "O endereço não existe neste site ou foi removido.",
+            ),
+            Self::ServerError => (
+                "O site está com problemas",
+                "O servidor falhou ao responder. Tente de novo em instantes.",
+            ),
             Self::Other => (
                 "Não foi possível abrir a página",
                 "Algo deu errado ao carregar. Tente de novo.",
@@ -113,6 +143,17 @@ mod tests {
         assert_eq!(ErrorKind::from_webview2(12), ErrorKind::Offline);
         assert_eq!(ErrorKind::from_webview2(14), ErrorKind::Canceled);
         assert_eq!(ErrorKind::from_webview2(999), ErrorKind::Other);
+    }
+
+    #[test]
+    fn http_errors_get_their_own_explanation() {
+        assert_eq!(ErrorKind::from_http(403), Some(ErrorKind::Refused));
+        assert_eq!(ErrorKind::from_http(401), Some(ErrorKind::Refused));
+        assert_eq!(ErrorKind::from_http(404), Some(ErrorKind::NotFound));
+        assert_eq!(ErrorKind::from_http(503), Some(ErrorKind::ServerError));
+        assert_eq!(ErrorKind::from_http(200), None);
+        assert_eq!(ErrorKind::from_http(0), None);
+        assert_ne!(ErrorKind::Refused.text().0, ErrorKind::Other.text().0);
     }
 
     #[test]
