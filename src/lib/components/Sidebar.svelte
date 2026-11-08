@@ -141,12 +141,12 @@
   >
 {/snippet}
 
-{#snippet action(Icon: Icon, text: string, onclick?: () => void, disabled = false)}
+{#snippet action(Icon: Icon, text: string, onclick?: () => void, disabled = false, hint?: string)}
   <button
     type="button"
     {onclick}
     {disabled}
-    title={text}
+    title={hint ?? text}
     aria-label={text}
     class="flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md px-3 text-body text-fg-2 focus-ring transition-colors hover:bg-control hover:text-fg disabled:pointer-events-none disabled:opacity-50"
   >
@@ -287,8 +287,10 @@
     {@render action(Plus, "Nova aba", () => void tabs.create())}
     {@render action(
       VenetianMask,
-      "Nova aba privada (Ctrl+Shift+N)",
+      "Aba privada",
       () => void tabs.createPrivate(),
+      false,
+      "Nova aba privada (Ctrl+Shift+N)",
     )}
     <div
       bind:this={list}
@@ -355,7 +357,13 @@
   <!-- Atalhos: as páginas de configurações e downloads chegam nas T07/T11. -->
   <footer class="flex flex-col gap-0.5">
     {@render action(History, "Histórico", openHistory)}
-    {@render action(ShieldCheck, "Privacidade e segurança (Ctrl+Shift+P)", openPrivacy)}
+    {@render action(
+      ShieldCheck,
+      "Privacidade",
+      openPrivacy,
+      false,
+      "Privacidade e segurança (Ctrl+Shift+P)",
+    )}
     {@render action(Settings, "Configurações (em breve)", undefined, true)}
     <!-- Downloads: o botão mostra o andamento; o clique abre o popover (overlay) ao lado. -->
     <button
