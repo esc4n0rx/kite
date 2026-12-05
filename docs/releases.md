@@ -10,13 +10,17 @@ Linux, assina, monta o `latest.json` e cria um **rascunho** de release em
    **públicas**. Para manter o código privado, use um repositório separado só de releases e troque
    o endereço em `src-tauri/tauri.conf.json`, em `scripts/latest-json.mjs` e no passo `release`.
 2. Ativar o repositório no Woodpecker.
-3. Cadastrar os segredos, **somente para o evento `tag`**:
+3. Cadastrar os segredos marcando **somente o evento `tag`**. O repositório é público: com
+   `pull_request` marcado, um PR que altere o pipeline conseguiria ler os segredos.
 
-   | Segredo | Conteúdo | Restringir à imagem |
+   | Segredo (sem `:` no nome) | Conteúdo | Restringir à imagem |
    |---|---|---|
-   | `tauri_signing_private_key` | conteúdo de `~/.tauri/kite.key` | `node:24-trixie` |
-   | `tauri_signing_private_key_password` | a senha da chave | `node:24-trixie` |
-   | `github_token` | token com escrita em releases do repositório | `woodpeckerci/plugin-release` |
+   | `tauri_signing_private_key` | conteúdo de `~/.tauri/kite.key` | não (ver abaixo) |
+   | `tauri_signing_private_key_password` | a senha da chave | não (ver abaixo) |
+   | `github_token` | token com **Contents: Read and write** só neste repositório | `woodpeckerci/plugin-release` |
+
+   No Woodpecker 3, segredo restrito a uma imagem só vale em passos de plugin (sem `commands`);
+   o passo `sign` usa comandos, então os segredos de assinatura ficam sem essa restrição.
 
 Guarde cópia de `kite.key` e da senha: sem elas, quem já instalou não recebe mais atualizações.
 
