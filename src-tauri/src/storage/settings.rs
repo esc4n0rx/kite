@@ -13,6 +13,15 @@ pub const TAB_DISCARD_MINUTES: &str = "tabs.discard_minutes";
 pub const DOWNLOAD_DIR: &str = "downloads.dir";
 /// `1` = deixar o WebView2 perguntar onde salvar a cada download.
 pub const DOWNLOAD_ASK: &str = "downloads.ask";
+/// `system`, `light` ou `dark`.
+pub const THEME: &str = "appearance.theme";
+pub const ACCENT: &str = "appearance.accent";
+pub const BOOKMARKS_BAR: &str = "appearance.bookmarks_bar";
+/// SmartScreen (ausente = ligado).
+pub const SMARTSCREEN: &str = "privacy.smartscreen";
+pub const ONBOARDING_DONE: &str = "onboarding.done";
+/// Atalhos trocados pelo usuário (`id=combinação`, um por linha).
+pub const SHORTCUTS: &str = "shortcuts.overrides";
 
 pub fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn

@@ -5,10 +5,11 @@ use tauri::{AppHandle, Manager, Runtime, Webview};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
     ICoreWebView2_3, ICoreWebView2_4, ICoreWebView2_8, ICoreWebView2_15,
-    ICoreWebView2NavigationCompletedEventArgs2,
+    ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2Settings6,
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, DownloadStartingEventHandler, FaviconChangedEventHandler,
+    AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
+    DownloadStartingEventHandler, ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
     GetFaviconCompletedHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
     TrySuspendCompletedHandler,
 };
@@ -75,10 +76,9 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                         navigate_to(&core, &original);
                         return Ok(());
                     }
-                    // Erro HTTP sem corpo chega como falha "desconhecida": o status explica melhor.
-                    let kind = ErrorKind::from_http(http_status)
-                        .unwrap_or_else(|| ErrorKind::from_webview2(status.0));
-                    show_error(&completed_app, id, &core, kind);
+                    let http = ErrorKind::from_http(http_status);
+                    let kind = http.unwrap_or_else(|| ErrorKind::from_webview2(status.0));
+                    show_error(&completed_app, id, &core, kind, http.is_some());
                     Ok(())
                 }));
             let _ = core.add_NavigationCompleted(&completed, &mut token);
@@ -106,6 +106,30 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                 let _ = core4.add_DownloadStarting(&downloads, &mut token);
             }
 
+            let fullscreen_app = app.clone();
+            let fullscreen =
+                ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                    if let Some(core) = sender {
+                        let mut on = BOOL(0);
+                        if core.ContainsFullScreenElement(&mut on).is_ok() {
+                            crate::window::view::page_fullscreen(&fullscreen_app, id, on.as_bool());
+                        }
+                    }
+                    Ok(())
+                }));
+            let _ = core.add_ContainsFullScreenElementChanged(&fullscreen, &mut token);
+
+            // Voltar/avançar por gesto horizontal: recurso nativo do WebView2, deixado explícito.
+            if let Ok(settings6) = core
+                .Settings()
+                .and_then(|s| s.cast::<ICoreWebView2Settings6>())
+            {
+                let _ = settings6.SetIsSwipeNavigationEnabled(true);
+            }
+
+            crate::popover::context_menu::attach(&core, &app, id);
+            crate::privacy::smartscreen::apply(&core, crate::privacy::smartscreen::enabled(&app));
+
             let keys_app = app.clone();
             let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else {
@@ -130,7 +154,10 @@ pub fn attach<R: Runtime>(webview: &Webview<R>, app: AppHandle<R>, id: TabId) {
                     key_down(VK_SHIFT.0),
                     key_down(VK_MENU.0),
                 );
-                if let Some(action) = shortcuts::resolve(ctrl, shift, alt, key) {
+                let action = keys_app
+                    .state::<shortcuts::KeymapState>()
+                    .resolve(ctrl, shift, alt, &key);
+                if let Some(action) = action {
                     let _ = args.SetHandled(true);
                     shortcuts::run(&keys_app, action);
                 }
@@ -241,31 +268,25 @@ fn key_down(virtual_key: u16) -> bool {
     unsafe { GetKeyState(i32::from(virtual_key)) < 0 }
 }
 
-/// Código de tecla virtual → nome usado por [`shortcuts::resolve`].
-fn key_name(virtual_key: u32) -> Option<&'static str> {
-    Some(match virtual_key {
+/// Código de tecla virtual → nome usado pelos atalhos (o mesmo de `lib/shortcuts` na UI).
+fn key_name(virtual_key: u32) -> Option<String> {
+    let name = match virtual_key {
         0x09 => "tab",
-        0x44 => "d",
-        0x4E => "n",
-        0x48 => "h",
-        0x4A => "j",
-        0x4B => "k",
-        0x4F => "o",
-        0x50 => "p",
-        0x4C => "l",
-        0x54 => "t",
-        0x57 => "w",
-        0x31 => "1",
-        0x32 => "2",
-        0x33 => "3",
-        0x34 => "4",
-        0x35 => "5",
-        0x36 => "6",
-        0x37 => "7",
-        0x38 => "8",
-        0x39 => "9",
+        0x25 => "left",
+        0x26 => "up",
+        0x27 => "right",
+        0x28 => "down",
+        0x30..=0x39 | 0x41..=0x5A => {
+            return char::from_u32(virtual_key).map(|c| c.to_ascii_lowercase().to_string());
+        }
+        0x70..=0x7B => return Some(format!("f{}", virtual_key - 0x6F)),
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
         _ => return None,
-    })
+    };
+    Some(name.to_owned())
 }
 
 /// Janela em que um download que começou ou parou nesta aba explica o erro de navegação.
@@ -283,22 +304,73 @@ fn mark_error<R: Runtime>(app: &AppHandle<R>, id: TabId, kind: ErrorKind) -> Str
     error_page::html(kind, &url)
 }
 
+/// O que está na tela depois da falha: um aviso de segurança do motor (`warning`, ex.:
+/// SmartScreen), a página de erro de rede dele (`engine`) ou uma página comum (`page`).
+const DOCUMENT_KIND: &str = "location.protocol !== 'chrome-error:' ? 'page' \
+    : document.getElementById('main-frame-error') ? 'engine' : 'warning'";
+
+/// A página do Kite pode entrar no lugar do que está na tela? Aviso de segurança nunca é
+/// coberto, e numa resposta HTTP de erro a página enviada pelo site (verificação "não sou um
+/// robô", 404 próprio...) fica. Resposta desconhecida do script também não cobre nada.
+fn may_replace(document: &str, from_http: bool) -> bool {
+    match document {
+        "\"engine\"" => true,
+        "\"page\"" => !from_http,
+        _ => false,
+    }
+}
+
+/// Mostra a página de erro do Kite, se couber (ver [`may_replace`]). Roda na thread da UI.
+fn replace_with_error<R: Runtime>(
+    app: &AppHandle<R>,
+    id: TabId,
+    core: &ICoreWebView2,
+    kind: ErrorKind,
+    from_http: bool,
+) {
+    let app = app.clone();
+    let target = core.clone();
+    let done = ExecuteScriptCompletedHandler::create(Box::new(move |result, document| {
+        // O certificado inválido continua bloqueado pela tela do Kite.
+        let replace =
+            kind == ErrorKind::Certificate || (result.is_ok() && may_replace(&document, from_http));
+        if replace {
+            let page = mark_error(&app, id, kind);
+            navigate_to_string(&target, &page);
+        } else {
+            tabs::update_tab(&app, id, |t| t.loading = false);
+        }
+        Ok(())
+    }));
+    // SAFETY: `core` é válido na thread da UI; o handler vive até a conclusão.
+    let _ = unsafe { core.ExecuteScript(&HSTRING::from(DOCUMENT_KIND), &done) };
+}
+
+fn navigate_to_string(core: &ICoreWebView2, page: &str) {
+    // SAFETY: `core` é válido neste callback; o HSTRING vive até o fim da chamada.
+    unsafe {
+        let _ = core.NavigateToString(&HSTRING::from(page));
+    }
+}
+
 /// Troca a página que falhou pela página de erro do Kite, mantendo o endereço na barra.
 ///
 /// Uma navegação que vira download é abortada pelo WebView2 e chega aqui como "conexão perdida"
 /// (e o mesmo ao pausar ou cancelar o download). Isso não é página quebrada: esse tipo de erro
 /// espera um instante, porque o aviso do download pode vir logo depois, e só é mostrado se
 /// nenhum download começou ou parou nesta aba há pouco.
-fn show_error<R: Runtime>(app: &AppHandle<R>, id: TabId, core: &ICoreWebView2, kind: ErrorKind) {
+fn show_error<R: Runtime>(
+    app: &AppHandle<R>,
+    id: TabId,
+    core: &ICoreWebView2,
+    kind: ErrorKind,
+    from_http: bool,
+) {
     if kind == ErrorKind::Canceled {
         return;
     }
     if kind != ErrorKind::ConnectionLost {
-        let page = mark_error(app, id, kind);
-        // SAFETY: `core` é válido neste callback; o HSTRING vive até o fim da chamada.
-        unsafe {
-            let _ = core.NavigateToString(&HSTRING::from(page));
-        }
+        replace_with_error(app, id, core, kind, from_http);
         return;
     }
     let app = app.clone();
@@ -311,14 +383,12 @@ fn show_error<R: Runtime>(app: &AppHandle<R>, id: TabId, core: &ICoreWebView2, k
             tabs::update_tab(&app, id, |t| t.loading = false);
             return;
         }
-        let page = mark_error(&app, id, kind);
         if let Some(webview) = app.get_webview(&tabs::label(id)) {
+            let handle = app.clone();
             let _ = webview.with_webview(move |platform| {
                 // SAFETY: roda na thread da UI com o controller vivo.
-                unsafe {
-                    if let Ok(core) = platform.controller().CoreWebView2() {
-                        let _ = core.NavigateToString(&HSTRING::from(page));
-                    }
+                if let Ok(core) = unsafe { platform.controller().CoreWebView2() } {
+                    replace_with_error(&handle, id, &core, kind, from_http);
                 }
             });
         }
@@ -406,4 +476,20 @@ pub fn is_playing_audio<R: Runtime>(webview: &Webview<R>) -> bool {
         || rx
             .recv_timeout(std::time::Duration::from_millis(500))
             .unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn security_warnings_are_never_covered() {
+        for from_http in [true, false] {
+            assert!(!may_replace("\"warning\"", from_http));
+            assert!(!may_replace("null", from_http));
+            assert!(may_replace("\"engine\"", from_http));
+        }
+        assert!(may_replace("\"page\"", false));
+        assert!(!may_replace("\"page\"", true), "a página do site fica");
+    }
 }

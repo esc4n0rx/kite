@@ -1,5 +1,7 @@
 <script lang="ts">
   import { flip } from "svelte/animate";
+  import { prefersReducedMotion } from "svelte/motion";
+  import { fly, slide } from "svelte/transition";
   import { SvelteSet } from "svelte/reactivity";
   import { invoke } from "@tauri-apps/api/core";
   import {
@@ -24,7 +26,7 @@
   import { bookmarks, type BarEntry } from "$lib/bookmarks.svelte";
   import { downloads } from "$lib/downloads.svelte";
   import { sidebar } from "$lib/sidebar.svelte";
-  import { tabs, type Tab } from "$lib/tabs.svelte";
+  import { SETTINGS_URL, tabs, type Tab } from "$lib/tabs.svelte";
   import { cn } from "$lib/utils";
 
   /** Pixels que o ponteiro precisa andar antes de um clique virar arraste. */
@@ -51,14 +53,39 @@
     if (!openFolders.delete(id)) openFolders.add(id);
   }
 
-  /** Mesmo caminho do atalho `Ctrl+Shift+P`. */
-  function openPrivacy() {
-    void invoke("shortcut", { ctrl: true, shift: true, alt: false, key: "p" });
+  /** Mesmas ações dos atalhos de teclado. */
+  const run = (id: string) => void invoke("run_action", { id });
+
+  /** Duração das animações de abrir/fechar aba (zero para quem pediu menos movimento). */
+  const motion = $derived(prefersReducedMotion.current ? 0 : 140);
+
+  function oncontextmenu(event: MouseEvent, tab: Tab) {
+    event.preventDefault();
+    let { clientX: x, clientY: y } = event;
+    // Pela tecla de menu / Shift+F10 não há ponteiro: abre junto da aba.
+    if (x === 0 && y === 0) {
+      const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      [x, y] = [box.left + 24, box.bottom];
+    }
+    void invoke("tab_menu", { id: tab.id, x, y });
   }
 
-  /** Mesmo caminho do atalho `Ctrl+H`. */
-  function openHistory() {
-    void invoke("shortcut", { ctrl: true, shift: false, alt: false, key: "h" });
+  /** Teclado na lista de abas: Enter/Espaço ativa, setas andam, Delete fecha. */
+  function ontabkeydown(event: KeyboardEvent, tab: Tab) {
+    if (event.target !== event.currentTarget) return;
+    const current = event.currentTarget as HTMLElement;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      void tabs.activate(tab.id);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next =
+        event.key === "ArrowDown" ? current.nextElementSibling : current.previousElementSibling;
+      (next as HTMLElement | null)?.focus();
+    } else if (event.key === "Delete") {
+      event.preventDefault();
+      void tabs.close(tab.id);
+    }
   }
 
   /** Aba em segundo plano congelada ou descartada: aparece esmaecida, com a explicação no tooltip. */
@@ -72,6 +99,7 @@
   }
 
   function tabLabel(tab: Tab) {
+    if (tab.url === SETTINGS_URL) return "Configurações";
     if (tab.title) return tab.title;
     try {
       return tab.url ? new URL(tab.url).hostname : "Nova aba";
@@ -301,7 +329,9 @@
       {#each tabs.list as tab (tab.id)}
         {@const active = tab.id === tabs.activeId}
         <div
-          animate:flip={{ duration: 160 }}
+          animate:flip={{ duration: motion }}
+          in:fly={{ x: -12, duration: motion }}
+          out:slide={{ duration: motion }}
           data-tab
           role="tab"
           tabindex="0"
@@ -309,7 +339,8 @@
           title={tabHint(tab)}
           onpointerdown={(e) => onpointerdown(e, tab)}
           onauxclick={(e) => onauxclick(e, tab)}
-          onkeydown={(e) => (e.key === "Enter" || e.key === " ") && void tabs.activate(tab.id)}
+          onkeydown={(e) => ontabkeydown(e, tab)}
+          oncontextmenu={(e) => oncontextmenu(e, tab)}
           style:transform={dragging?.id === tab.id ? `translateY(${dragging.offset}px)` : undefined}
           class={cn(
             "group relative flex h-8 w-full shrink-0 items-center gap-2 overflow-hidden rounded-md px-3 text-body focus-ring transition-colors",
@@ -354,17 +385,16 @@
     </div>
   </section>
 
-  <!-- Atalhos: as páginas de configurações e downloads chegam nas T07/T11. -->
   <footer class="flex flex-col gap-0.5">
-    {@render action(History, "Histórico", openHistory)}
+    {@render action(History, "Histórico", () => run("history"))}
     {@render action(
       ShieldCheck,
       "Privacidade",
-      openPrivacy,
+      () => run("privacy"),
       false,
       "Privacidade e segurança (Ctrl+Shift+P)",
     )}
-    {@render action(Settings, "Configurações (em breve)", undefined, true)}
+    {@render action(Settings, "Configurações", () => run("settings"))}
     <!-- Downloads: o botão mostra o andamento; o clique abre o popover (overlay) ao lado. -->
     <button
       bind:this={downloadsButton}

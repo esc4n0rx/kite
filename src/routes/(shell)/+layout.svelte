@@ -13,41 +13,73 @@
   import { tabs } from "$lib/tabs.svelte";
   import { wallpaper } from "$lib/wallpaper.svelte";
   import NewTab from "$lib/components/NewTab.svelte";
+  import BookmarksBar from "$lib/components/BookmarksBar.svelte";
+  import Settings from "$lib/components/Settings.svelte";
+  import Onboarding from "$lib/components/Onboarding.svelte";
+  import { appearance } from "$lib/appearance.svelte";
+  import { comboFromEvent, shortcuts } from "$lib/shortcuts.svelte";
+  import { sidebar } from "$lib/sidebar.svelte";
+  import { view } from "$lib/view.svelte";
   import { windowState } from "$lib/windowState.svelte";
 
   let { children }: { children: Snippet } = $props();
 
+  /** Primeira execução: o onboarding cobre a janela antes do navegador. */
+  let onboarding = $state(false);
+
   /** Atalhos que o shell recebe quando é ele quem tem o foco (a página usa o gancho nativo). */
   function onkeydown(event: KeyboardEvent) {
-    if (!event.ctrlKey || event.altKey) return;
-    const key = event.key.toLowerCase();
-    const handled = event.shiftKey
-      ? /^(t|o|n|p|tab)$/.test(key)
-      : /^(t|w|l|k|d|h|j|o|tab|[1-9])$/.test(key);
-    if (!handled) return;
+    if (event.defaultPrevented) return;
+    const combo = comboFromEvent(event);
+    if (!combo || !shortcuts.handles(combo)) return;
     event.preventDefault();
     void invoke("shortcut", {
       ctrl: event.ctrlKey,
       shift: event.shiftKey,
       alt: event.altKey,
-      key,
+      key: combo.slice(combo.lastIndexOf("+") + 1),
     });
+  }
+
+  /** Sem o menu nativo no chrome do Kite; nos campos de texto ele continua (copiar/colar). */
+  function oncontextmenu(event: MouseEvent) {
+    if (!(event.target as Element).closest("input, textarea")) event.preventDefault();
   }
 
   onMount(() => {
     // Dois quadros depois da montagem a UI já foi pintada: marca "janela utilizável" (medição).
     requestAnimationFrame(() => requestAnimationFrame(() => void invoke("shell_ready")));
     void wallpaper.load();
+    void invoke<boolean>("onboarding_active").then((active) => (onboarding = active));
+    const updates = import.meta.env.DEV
+      ? undefined
+      : setTimeout(() => {
+          void invoke<{ version: string } | null>("update_check")
+            .then((found) => {
+              if (found) notice.show(`Kite ${found.version} disponível em Configurações → Sobre`);
+            })
+            .catch(() => undefined);
+        }, 30_000);
     const stopWindow = windowState.watch();
     const stopTabs = tabs.watch();
     const stopBookmarks = bookmarks.watch();
     const stopDownloads = downloads.watch();
+    const stopShortcuts = shortcuts.watch();
+    const stopView = view.watch();
+    let stopSidebar: (() => void) | undefined;
     let stopToast: (() => void) | undefined;
     let disposed = false;
     void listen<string>("notice", ({ payload }) => notice.show(payload)).then((stop) =>
       disposed ? stop() : (stopToast = stop),
     );
+    void listen("toggle-sidebar", () => sidebar.toggle()).then((stop) =>
+      disposed ? stop() : (stopSidebar = stop),
+    );
     return () => {
+      clearTimeout(updates);
+      stopShortcuts();
+      stopView();
+      stopSidebar?.();
       stopWindow();
       stopTabs();
       stopBookmarks();
@@ -58,10 +90,11 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {oncontextmenu} />
 
 <div
   class="relative isolate flex h-full flex-col"
+  inert={onboarding}
   data-wallpaper={wallpaper.active ? "" : undefined}
   style:--wp-blur="{wallpaper.info.blur}px"
 >
@@ -72,7 +105,7 @@
       class="pointer-events-none absolute inset-0 -z-10 bg-cover bg-center"
       style:background-image={`url("${wallpaper.info.url}")`}
     >
-      <div class="absolute inset-0" style:background="rgb(0 0 0 / {wallpaper.info.dim}%)"></div>
+      <div class="absolute inset-0 bg-(--wp-veil)" style:opacity={wallpaper.info.dim / 100}></div>
     </div>
   {/if}
   <!-- Aviso temporário na barra de título: o Toaster fica atrás das páginas, este não. -->
@@ -93,23 +126,38 @@
       ></div>
     {/key}
   {/if}
-  <TitleBar>
-    <Toolbar />
-  </TitleBar>
+  <!-- Modo foco / tela cheia: o chrome só é escondido, para o estado dele não se perder. -->
+  <div class={view.chromeHidden ? "hidden" : "contents"}>
+    <TitleBar>
+      <Toolbar />
+    </TitleBar>
+  </div>
   <div class="flex min-h-0 flex-1">
-    <Sidebar />
+    <div class={view.chromeHidden ? "hidden" : "contents"}>
+      <Sidebar />
+    </div>
     <!-- A área à direita é das páginas (webviews do Rust); aqui só a barra de progresso. -->
-    <main class="relative min-w-0 flex-1">
+    <main class="relative flex min-w-0 flex-1 flex-col">
       <div class="absolute inset-x-0 top-0 h-0.5 overflow-hidden" aria-hidden="true">
         {#if nav.loading}
           <div class="loading-bar absolute inset-y-0 w-1/3 rounded-full bg-accent"></div>
         {/if}
       </div>
-      {#if tabs.showsNewTab}
-        <NewTab />
+      {#if appearance.info.bookmarks_bar && !view.chromeHidden}
+        <BookmarksBar />
       {/if}
-      {@render children()}
+      <div class="relative min-h-0 flex-1">
+        {#if tabs.showsNewTab}
+          <NewTab />
+        {:else if tabs.showsSettings}
+          <Settings />
+        {/if}
+        {@render children()}
+      </div>
     </main>
   </div>
 </div>
+{#if onboarding}
+  <Onboarding ondone={() => (onboarding = false)} />
+{/if}
 <Toaster />

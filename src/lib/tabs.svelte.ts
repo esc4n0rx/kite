@@ -19,6 +19,9 @@ export interface Tab {
   private: boolean;
 }
 
+/** Página de configurações: como a tela inicial, é desenhada pelo shell. */
+export const SETTINGS_URL = "kite://settings";
+
 interface TabsSnapshot {
   tabs: Tab[];
   active: number | null;
@@ -35,6 +38,8 @@ class Tabs {
   showsNewTab = $derived(
     !!this.active && !this.active.private && !this.active.url && !this.active.error,
   );
+
+  showsSettings = $derived(this.active?.url === SETTINGS_URL && !this.active.error);
 
   /** Lê o estado atual e passa a ouvir mudanças; devolve a função que para. */
   watch(): () => void {

@@ -10,7 +10,7 @@
 //! A mesma peça serve de base aos menus e popovers da T09.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tauri::webview::WebviewBuilder;
@@ -81,6 +81,8 @@ fn overlay<R: Runtime>(app: &AppHandle<R>) -> Option<Webview<R>> {
 /// clique chegar ao botão, que então não pode reabri-lo.
 #[derive(Default)]
 pub struct PopupMeta {
+    /// O que o overlay mostra (um dos `MODE_*`).
+    mode: AtomicU8,
     downloads_open: AtomicBool,
     downloads_closed_at: AtomicI64,
     /// Canto de ancoragem do popover: (x, borda de baixo) em px lógicos.
@@ -91,6 +93,20 @@ pub struct PopupMeta {
     pub keep_open: AtomicBool,
 }
 
+const MODE_NONE: u8 = 0;
+const MODE_OMNIBOX: u8 = 1;
+const MODE_DOWNLOADS: u8 = 2;
+pub const MODE_MENU: u8 = 3;
+pub const MODE_PALETTE: u8 = 4;
+
+/// Passa o overlay para outro conteúdo, encerrando o que estava aberto.
+pub fn take_over<R: Runtime>(app: &AppHandle<R>, mode: u8) {
+    crate::popover::menu::cancel(app);
+    let meta = app.state::<PopupMeta>();
+    meta.downloads_open.store(false, Ordering::SeqCst);
+    meta.mode.store(mode, Ordering::SeqCst);
+}
+
 /// Quanto tempo depois de fechado por perda de foco o botão ainda conta como "o clique que fechou".
 const REOPEN_GUARD_MS: i64 = 400;
 const DOWNLOADS_WIDTH: f64 = 380.0;
@@ -99,7 +115,7 @@ const DOWNLOADS_MAX_HEIGHT: f64 = 480.0;
 /// Altura estimada até o conteúdo medir a sua (`downloads_popover_fit`).
 const DOWNLOADS_GUESS_HEIGHT: f64 = 200.0;
 
-fn hide<R: Runtime>(app: &AppHandle<R>) {
+pub fn hide<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(any(debug_assertions, feature = "bench"))]
     if app.state::<PopupMeta>().keep_open.load(Ordering::SeqCst) {
         return;
@@ -107,7 +123,9 @@ fn hide<R: Runtime>(app: &AppHandle<R>) {
     if let Some(overlay) = overlay(app) {
         let _ = overlay.hide();
     }
+    crate::popover::menu::cancel(app);
     let meta = app.state::<PopupMeta>();
+    meta.mode.store(MODE_NONE, Ordering::SeqCst);
     if meta.downloads_open.swap(false, Ordering::SeqCst) {
         meta.downloads_closed_at
             .store(crate::storage::now_ms(), Ordering::SeqCst);
@@ -115,7 +133,7 @@ fn hide<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Posiciona, arredonda, traz para a frente e mostra o overlay.
-fn place<R: Runtime>(
+pub fn place<R: Runtime>(
     app: &AppHandle<R>,
     window: &Window<R>,
     rect: (f64, f64, f64, f64),
@@ -156,6 +174,7 @@ pub fn downloads_popover<R: Runtime>(
         &window,
         (x, y, DOWNLOADS_WIDTH, DOWNLOADS_GUESS_HEIGHT),
     )?;
+    take_over(&app, MODE_DOWNLOADS);
     meta.downloads_open.store(true, Ordering::SeqCst);
     let _ = app.emit_to(OVERLAY_LABEL, DOWNLOADS_VIEW_EVENT, ());
     crate::downloads::publish(&app);
@@ -277,17 +296,15 @@ pub fn omnibox_update<R: Runtime>(
 ) -> Result<usize, NavError> {
     let items = suggestions(&app, &query);
     let count = items.len();
-    let Some(overlay) = overlay(&app) else {
+    if overlay(&app).is_none() {
         return Ok(count);
-    };
+    }
     if items.is_empty() {
         hide(&app);
         return Ok(0);
     }
     let height = items.len() as f64 * ITEM_HEIGHT + PADDING * 2.0;
-    let _ = overlay;
-    let meta = app.state::<PopupMeta>();
-    meta.downloads_open.store(false, Ordering::SeqCst);
+    take_over(&app, MODE_OMNIBOX);
     place(&app, &window, (anchor.x, anchor.y, anchor.width, height))?;
     let state = PopupState {
         query,
@@ -322,8 +339,17 @@ pub async fn omnibox_accept<R: Runtime>(
     Ok(())
 }
 
-/// Esc, perda de foco ou texto vazio: some com o dropdown.
+/// O campo do omnibox desistiu (Esc, perda de foco, texto vazio): some só com as sugestões. A
+/// paleta e os menus tiram o foco do campo ao abrir e não podem ser fechados por isso.
 #[tauri::command]
 pub fn omnibox_dismiss<R: Runtime>(app: AppHandle<R>) {
+    if app.state::<PopupMeta>().mode.load(Ordering::SeqCst) == MODE_OMNIBOX {
+        hide(&app);
+    }
+}
+
+/// O próprio overlay pede para fechar (Esc ou clique fora).
+#[tauri::command]
+pub fn overlay_dismiss<R: Runtime>(app: AppHandle<R>) {
     hide(&app);
 }

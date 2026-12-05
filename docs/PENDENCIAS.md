@@ -41,31 +41,49 @@ Tudo da checklist da T08 está implementado e foi validado pelo usuário no uso 
 - [ ] Com `prefers-reduced-motion` ligado: página privada, linha roxa, selo "Privada", nova aba.
 
 ## 4. T09 (polimento de UI): estado
-**Feito** (além da checklist original):
-- Modo privado com identidade visual: página de abertura animada, linha roxa no topo, selo
-  "Privada", contorno no omnibox, aba em roxo na barra lateral.
-- Tela inicial **desenhada pelo shell** (a webview da aba em branco fica escondida): relógio, data,
-  sites mais visitados, entrada animada.
-- **Wallpaper** com painel de personalização (escurecer, desfoque da barra lateral) e barra lateral
-  em vidro fosco sobre a imagem.
-- Mensagens de erro HTTP próprias (403/404/5xx) e correção do omnibox com erro.
-- Rótulos curtos na barra lateral (atalho só na dica).
+A checklist de `tasks/T09-ux-polish.md` está implementada. **Falta para fechar:**
+- [ ] **RAM e startup** contra a versão anterior (commit `2c48d4f`), no mesmo dia. Duas execuções
+      do bench com a T09: UI pintada em 776 e 844 ms (outubro: mediana ≈ 600 ms); S1 264/267 MB,
+      S2 288/295 MB, S3 762/902 MB, S5 397/478 MB. Pode ser regressão ou ambiente: o build da
+      versão anterior para comparar foi interrompido por falta de memória na máquina.
+- [ ] **Animações a 60 fps**: não medidas.
+- [ ] **Validar à mão** (testado só por automação, sem teclado nem mouse reais): atalhos com a
+      página em foco (inclusive `F11` e `Alt+←/→`), botão direito em link/texto/campo, copiar e
+      colar pelo menu, clicar fora para fechar menu e paleta, pasta na barra de favoritos, vídeo
+      em tela cheia, gesto horizontal, popover de downloads, Mica ao trocar de tema.
 
-**Pendente** (checklist da `tasks/T09-ux-polish.md`):
-- [ ] **Command palette** (`Ctrl+K`): abas, favoritos, histórico, ações. Hoje `Ctrl+K` só foca o
-      omnibox.
-- [ ] **Atalhos configuráveis** (hoje fixos em `shortcuts/mod.rs`, mais a lista de teclas em
-      `nav/webview2.rs::key_name` e o regex em `routes/(shell)/+layout.svelte`).
-- [ ] **Temas** claro/escuro/automático com seletor e **cor de destaque**. `lib/theme.ts` só aplica
-      `system`.
-- [ ] **Animação de abrir/fechar aba** e de popovers.
-- [ ] **Menus de contexto** estilizados (abas, links, página).
-- [ ] Barra de favoritos opcional; tela cheia e modo foco; gestos (scroll horizontal).
-- [ ] **Página de Configurações** (hoje "em breve" na barra lateral; é a T11).
-- [ ] Revisão de acessibilidade.
+**Limites conhecidos:** no modo foco não há como arrastar a janela (sair com o mesmo atalho);
+submenus do menu nativo não aparecem; a troca de aba não é animada.
 
 **Ideias para a tela inicial/wallpaper:** remover/fixar sites, wallpaper por tema, escolha
 automática do véu pela luminância da imagem, galeria de wallpapers prontos.
+
+## 4b. Adiantado da T11: configurações, importação e cofre
+Feito: configurações em seções, escolha do buscador, onboarding em tela cheia, importação de
+favoritos e histórico (Chrome, Edge, Brave, Firefox), senhas por CSV e cofre (`vault.bin`:
+Argon2id + XChaCha20-Poly1305 + DPAPI, senha mestra, bloqueio em 5 min). Busca na web no `Ctrl+K`.
+
+**Não testado com dados reais:** importar de um perfil de verdade, CSV pelo seletor de arquivos,
+botão Copiar.
+
+**Não existe ainda:** preenchimento automático nas páginas e oferta de salvar senha; troca da senha
+mestra; exportar ou fazer backup do cofre (preso à conta do Windows: reinstalar o sistema perde as
+senhas); importar cookies ou extensões (fora de propósito). O cofre não passou por revisão de
+segurança independente.
+
+## 4c. Ícone, proteção e atualizações
+- Ícone gerado de `design/kite-icon.png` (`npm run tauri icon design/kite-icon.png`; apagar as
+  pastas `android/` e `ios/` que o comando cria). `logo.png` na raiz é o original.
+- SmartScreen ligado por padrão, com interruptor em Configurações → Privacidade. Avisos de
+  segurança do motor nunca são cobertos pela tela de erro do Kite (testado com a página de
+  demonstração de phishing). **Não testado:** download perigoso e certificado inválido.
+- **Atualizações:** implementadas (`updater/mod.rs`, Configurações → Sobre,
+  `.woodpecker/release.yaml`, `docs/releases.md`). **Nunca executadas de ponta a ponta:** falta o
+  repositório, os segredos no Woodpecker e uma primeira release.
+- Requisitos que continuam valendo: o motor WebView2 do sistema se atualiza sozinho. O app
+  precisa do `tauri-plugin-updater`, de um par de chaves do usuário (a privada nunca vai para o
+  repositório), de um local para publicar as versões (não há remoto git) e, para o Windows não
+  alertar na instalação, de certificado de assinatura de código.
 
 ## 5. Demais tasks (sem mudança)
 - **T10**: buscar na página, zoom por site, DevTools, modo leitura, imprimir/PDF, PiP, silenciar e

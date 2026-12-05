@@ -9,6 +9,8 @@ pub const TITLE_BAR_HEIGHT: f64 = 44.0;
 pub const SIDEBAR_WIDTH: f64 = 220.0;
 /// Largura da sidebar colapsada (só ícones). Espelha `w-[56px]` da `Sidebar`.
 pub const SIDEBAR_COLLAPSED_WIDTH: f64 = 56.0;
+/// Altura da barra de favoritos (opcional). Espelha `h-[32px]` da `BookmarksBar`.
+pub const BOOKMARKS_BAR_HEIGHT: f64 = 32.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -35,12 +37,17 @@ pub fn ease_out_cubic(t: f64) -> f64 {
 /// Retângulo da área de conteúdo para uma janela de `width` × `height` (lógicos): à direita da
 /// sidebar e abaixo da barra de título.
 pub fn content_rect(width: f64, height: f64, sidebar: f64) -> Rect {
-    let x = sidebar.min(width).max(0.0);
+    area(width, height, sidebar, TITLE_BAR_HEIGHT)
+}
+
+/// Área à direita de `left` e abaixo de `top`; com `0, 0`, a janela inteira (modo foco).
+pub fn area(width: f64, height: f64, left: f64, top: f64) -> Rect {
+    let x = left.min(width).max(0.0);
     Rect {
         x,
-        y: TITLE_BAR_HEIGHT.min(height),
+        y: top.min(height),
         width: (width - x).max(0.0),
-        height: (height - TITLE_BAR_HEIGHT).max(0.0),
+        height: (height - top).max(0.0),
     }
 }
 

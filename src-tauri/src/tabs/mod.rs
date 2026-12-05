@@ -40,6 +40,39 @@ pub fn internal_protocol<R: Runtime>(
     app: &AppHandle<R>,
     request: tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
+    let response = route(app, request);
+    let accent = app
+        .try_state::<crate::settings::AppearanceState>()
+        .and_then(|state| crate::settings::accent_css(&state.get().accent));
+    match accent {
+        Some(style) => with_style(response, &style),
+        None => response,
+    }
+}
+
+/// Acrescenta `style` ao `<head>` das respostas HTML (as demais passam intactas).
+fn with_style(
+    response: tauri::http::Response<Vec<u8>>,
+    style: &str,
+) -> tauri::http::Response<Vec<u8>> {
+    let html = response
+        .headers()
+        .get(tauri::http::header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    if !html {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let body = String::from_utf8_lossy(&body)
+        .replacen("</head>", &format!("{style}</head>"), 1)
+        .into_bytes();
+    tauri::http::Response::from_parts(parts, body)
+}
+
+fn route<R: Runtime>(
+    app: &AppHandle<R>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
     let token = app.state::<InternalToken>();
     let db = app.state::<Db>();
     if let Some(response) = history_api::handle(&db, token.as_str(), &request) {
@@ -62,6 +95,11 @@ pub fn internal_protocol<R: Runtime>(
         internal_style::FONT_PATH => internal_style::font_response(),
         "/downloads" => {
             newtab::html_response_csp(200, &downloads_page::html(token.as_str()), newtab::API_CSP)
+        }
+        // Desenhada pelo shell (como a tela inicial): a webview fica escondida.
+        "/settings" => {
+            let page = newtab::PAGE.replace("<title>Nova aba", "<title>Configurações");
+            newtab::html_response(200, &internal_style::apply(&page))
         }
         "/private" => newtab::html_response(200, &private_page::html()),
         "/privacy" => {
@@ -89,6 +127,11 @@ pub const INTERNAL_SCHEME: &str = "kite";
 pub struct TabManager(Mutex<Tabs>);
 
 impl TabManager {
+    /// Aba ativa.
+    pub fn active_tab(&self) -> Option<TabId> {
+        self.lock().active()
+    }
+
     /// Aba ativa (usado pelo autoteste).
     #[cfg(any(debug_assertions, feature = "bench"))]
     pub fn active_id(&self) -> Option<TabId> {
@@ -209,9 +252,10 @@ fn active_shows_shell_page<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 /// Mostra só a webview da aba ativa (e nenhuma, se ela mostra a tela inicial do shell).
 /// Idempotente: chamada depois de qualquer mudança.
-fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
+pub fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
     let active = app.state::<TabManager>().lock().active();
-    let shell_page = active_shows_shell_page(app);
+    // No onboarding, como nas telas do shell, nenhuma aba aparece.
+    let shell_page = active_shows_shell_page(app) || crate::onboarding::active(app);
     for (name, webview) in app.webviews() {
         let Some(id) = id_from_label(&name) else {
             continue;
@@ -229,7 +273,7 @@ fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
 
 pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
     // Na tela inicial do shell quem recebe o foco é o próprio shell (omnibox).
-    if active_shows_shell_page(app) {
+    if active_shows_shell_page(app) || crate::onboarding::active(app) {
         return;
     }
     if let Ok((_, webview)) = active_webview(app) {
@@ -239,7 +283,7 @@ pub fn focus_active<R: Runtime>(app: &AppHandle<R>) {
 
 /// Páginas internas servidas pelo protocolo `kite://`. Em `Tab::url` aparecem como
 /// `kite://historico`; o WebView2 no Windows as pede como `http://kite.localhost/...`.
-const INTERNAL_PAGES: [&str; 4] = ["history", "bookmarks", "downloads", "privacy"];
+const INTERNAL_PAGES: [&str; 5] = ["history", "bookmarks", "downloads", "privacy", "settings"];
 
 /// Endereço a mostrar para uma página interna (`None` = nova aba ou erro: omnibox vazio).
 pub fn internal_display_url(url: &str) -> Option<String> {
@@ -300,6 +344,7 @@ fn attach_webview<R: Runtime>(app: &AppHandle<R>, id: TabId, url: &str) -> Resul
     }
     sync_visibility(app);
     emit(app);
+    sync_view(app);
     built
 }
 
@@ -355,6 +400,7 @@ pub fn restore_or_open<R: Runtime>(app: &AppHandle<R>) -> Result<(), NavError> {
         });
     let restored = saved
         .into_iter()
+        .filter(|s| s.url != "kite://welcome")
         .map(|s| RestoredTab {
             favicon: cached_favicon(app, &s.url),
             url: s.url,
@@ -382,6 +428,17 @@ pub fn activate<R: Runtime>(app: &AppHandle<R>, id: TabId) {
         sync_visibility(app);
         focus_active(app);
         emit(app);
+        sync_view(app);
+    }
+}
+
+/// A tela cheia pedida por uma página só vale enquanto a aba dela está ativa.
+fn sync_view<R: Runtime>(app: &AppHandle<R>) {
+    if app
+        .try_state::<window::view::ViewState>()
+        .is_some_and(|v| v.get().page.is_some())
+    {
+        window::view::apply(app);
     }
 }
 
@@ -411,6 +468,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>, id: TabId) {
         focus_active(app);
     }
     emit(app);
+    sync_view(app);
 }
 
 /// Abre `url`, ou só ativa a aba que já a mostra (páginas internas como o histórico).
@@ -521,6 +579,19 @@ pub async fn duplicate_tab<R: Runtime>(app: AppHandle<R>, id: TabId) -> Result<(
 #[tauri::command]
 pub async fn reopen_closed_tab<R: Runtime>(app: AppHandle<R>) -> Result<(), NavError> {
     reopen(&app)
+}
+
+/// Fecha todas as abas menos `id`.
+pub fn close_others<R: Runtime>(app: &AppHandle<R>, id: TabId) {
+    if read_tab(app, id, |_| ()).is_none() {
+        return;
+    }
+    activate(app, id);
+    for tab in list(app) {
+        if tab.id != id {
+            close(app, tab.id);
+        }
+    }
 }
 
 /// Só a webview da aba ativa (quadros intermediários de uma animação).

@@ -15,6 +15,13 @@
       "csp": "default-src 'self'; font-src 'self' data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcwODI1NEY0MTI5NUIxRUMKUldUc3NaVVM5RlNDY05MSkxVcVpnREs2NktwZzIydnFMbHBNcE9FWURTQlIwV0NzZzA3cGQ2clAK",
+      "endpoints": ["https://github.com/esc4n0rx/kite/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

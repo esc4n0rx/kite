@@ -5,6 +5,7 @@
 //! informado ao frontend por [`window_chrome`], que ajusta o CSS (`data-material` / `data-corners`).
 
 pub mod layout;
+pub mod view;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,6 +20,7 @@ use tauri::{
 
 use crate::nav::SHELL_LABEL;
 use crate::omnibox::{SearchEngine, SearchEngineState};
+use crate::settings::{AppearanceState, ThemeChoice};
 use crate::storage::{Db, settings};
 use crate::tabs::{self, TabManager};
 
@@ -63,7 +65,15 @@ pub fn sidebar_collapsed(state: State<'_, SidebarState>) -> bool {
 /// Retângulo atual das páginas, considerando o tamanho da janela e a sidebar.
 pub fn current_content_rect<R: Runtime>(window: &Window<R>) -> tauri::Result<layout::Rect> {
     let size = logical_size(window)?;
+    let app = window.app_handle();
+    if view::chrome_hidden(app) {
+        return Ok(layout::area(size.width, size.height, 0.0, 0.0));
+    }
     let sidebar = window.state::<SidebarState>().width();
+    if app.state::<AppearanceState>().get().bookmarks_bar {
+        let top = layout::TITLE_BAR_HEIGHT + layout::BOOKMARKS_BAR_HEIGHT;
+        return Ok(layout::area(size.width, size.height, sidebar, top));
+    }
     Ok(layout::content_rect(size.width, size.height, sidebar))
 }
 
@@ -136,7 +146,7 @@ pub fn apply<R: Runtime>(window: &Window<R>) -> WindowChrome {
     let build = windows_build();
     let wanted = choose_material(build, transparency_enabled());
     let applied = match wanted {
-        WindowMaterial::Mica => window_vibrancy::apply_mica(window, Some(true)),
+        WindowMaterial::Mica => window_vibrancy::apply_mica(window, None),
         WindowMaterial::Acrylic => window_vibrancy::apply_acrylic(window, Some(ACRYLIC_TINT)),
         WindowMaterial::Solid => Ok(()),
     };
@@ -160,6 +170,35 @@ pub fn apply<R: Runtime>(_window: &Window<R>) -> WindowChrome {
         material: WindowMaterial::Solid,
         corners: WindowCorners::Css,
     }
+}
+
+/// Aplica o tema à janela (o Mica e o `prefers-color-scheme` das webviews acompanham).
+pub fn apply_theme<R: Runtime>(app: &tauri::AppHandle<R>, theme: ThemeChoice) {
+    app.set_theme(theme.window_theme());
+}
+
+/// As animações do Windows estão ligadas? (equivale ao `prefers-reduced-motion` da UI)
+#[cfg(windows)]
+fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let mut enabled = windows_core::BOOL(1);
+    // SAFETY: o ponteiro aponta para um BOOL local, o tipo que esta consulta escreve.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_err() || enabled.as_bool()
+}
+
+#[cfg(not(windows))]
+fn animations_enabled() -> bool {
+    true
 }
 
 /// Número do build do Windows (`CurrentBuildNumber`), ex.: 22631.
@@ -227,15 +266,6 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     crate::startup_phase("material aplicado");
 
     let size = logical_size(&window)?;
-    window.add_child(
-        crate::with_webview_args(
-            WebviewBuilder::new(SHELL_LABEL, WebviewUrl::App("index.html".into()))
-                .transparent(true),
-        ),
-        LogicalPosition::new(0.0, 0.0),
-        size,
-    )?;
-    crate::startup_phase("webview shell criada");
     let (collapsed, engine) = app
         .state::<Db>()
         .with(|c| {
@@ -247,12 +277,29 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
             ))
         })
         .unwrap_or_default();
+    let appearance = AppearanceState::load(&app.state::<Db>());
+    apply_theme(app.handle(), appearance.get().theme);
+    app.manage(appearance);
+    app.manage(view::ViewState::default());
+    app.manage(crate::onboarding::Onboarding::load(&app.state::<Db>()));
+    app.manage(crate::shortcuts::KeymapState::load(&app.state::<Db>()));
+    app.manage(crate::popover::menu::MenuState::default());
     app.manage(SidebarState::new(collapsed));
     app.manage(SearchEngineState::new(engine));
     app.manage(TabManager::default());
     app.manage(crate::omnibox::popup::PopupMeta::default());
     app.manage(tabs::load_timers(&app.state::<Db>()));
     tabs::start_watcher(app.handle().clone());
+
+    window.add_child(
+        crate::with_webview_args(
+            WebviewBuilder::new(SHELL_LABEL, WebviewUrl::App("index.html".into()))
+                .transparent(true),
+        ),
+        LogicalPosition::new(0.0, 0.0),
+        size,
+    )?;
+    crate::startup_phase("webview shell criada");
 
     // A UI do shell só consegue pintar quando a thread principal fica livre. A primeira aba e o
     // overlay (cada webview custa dezenas a centenas de ms) são criados logo depois, numa thread
@@ -268,6 +315,8 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
             eprintln!("não consegui criar o overlay: {error}");
         }
         crate::startup_phase("overlay criado");
+        let smartscreen = crate::privacy::smartscreen::enabled(&handle);
+        crate::privacy::smartscreen::apply_to_all(&handle, smartscreen);
     });
 
     let resized = window.clone();
@@ -299,7 +348,7 @@ pub fn set_sidebar_collapsed<R: Runtime>(
     }
     let target = layout::sidebar_width(collapsed);
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    if !animate {
+    if !animate || !animations_enabled() {
         state.set_width(target);
         if let Err(error) = relayout(&window) {
             eprintln!("relayout falhou: {error}");

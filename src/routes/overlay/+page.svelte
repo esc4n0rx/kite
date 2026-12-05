@@ -4,6 +4,8 @@
   import { listen } from "@tauri-apps/api/event";
   import { Clock, Globe, Layers, Search, Star } from "@lucide/svelte";
   import DownloadsPopover from "$lib/components/DownloadsPopover.svelte";
+  import Menu, { type MenuItem } from "$lib/components/Menu.svelte";
+  import Palette from "$lib/components/Palette.svelte";
   import { downloads } from "$lib/downloads.svelte";
   import { cn } from "$lib/utils";
 
@@ -18,6 +20,8 @@
     selected: number;
   }
 
+  const BLUR_SETTLE_MS = 120;
+
   const icons = {
     navigate: Globe,
     search: Search,
@@ -27,8 +31,11 @@
   };
 
   let popup = $state<PopupState>({ query: "", items: [], selected: 0 });
-  /** O que o overlay mostra: as sugestões do omnibox ou o popover de downloads. */
-  let mode = $state<"omnibox" | "downloads">("omnibox");
+  /** O que o overlay mostra. */
+  let mode = $state<"omnibox" | "downloads" | "menu" | "palette">("omnibox");
+  let menu = $state<MenuItem[]>([]);
+  /** Cada abertura da paleta começa limpa. */
+  let opening = $state(0);
 
   // Webview de overlay: só mostra a lista (o foco e o teclado ficam no campo do shell).
   onMount(() => {
@@ -43,6 +50,14 @@
       popup = payload;
     });
     on("popup-downloads", () => (mode = "downloads"));
+    on<MenuItem[]>("popup-menu", (items) => {
+      menu = items;
+      mode = "menu";
+    });
+    on("popup-palette", () => {
+      opening += 1;
+      mode = "palette";
+    });
     stops.push(downloads.watch());
     return () => {
       disposed = true;
@@ -50,10 +65,18 @@
     };
   });
 
-  // O popover de downloads tem o foco: clicar em outro lugar (blur) ou apertar Esc o fecha.
+  // Downloads, menus e paleta têm o foco: clicar em outro lugar (blur) ou apertar Esc fecha.
   // (As sugestões do omnibox nunca têm o foco: quem escreve é o campo do shell.)
-  function dismissDownloads() {
-    if (mode === "downloads") void invoke("omnibox_dismiss");
+  function dismiss() {
+    if (mode !== "omnibox") void invoke("overlay_dismiss");
+  }
+
+  // Ao reposicionar o overlay o WebView2 tira e devolve o foco em poucos milissegundos: só é
+  // "clicou fora" se o foco continuar longe depois de um instante.
+  function onblur() {
+    setTimeout(() => {
+      if (!document.hasFocus()) dismiss();
+    }, BLUR_SETTLE_MS);
   }
 
   // `pointerdown` e não `click`: o campo do shell perde o foco no mesmo instante.
@@ -63,12 +86,19 @@
 </script>
 
 <svelte:window
-  onblur={dismissDownloads}
-  onkeydown={(e) => e.key === "Escape" && dismissDownloads()}
+  {onblur}
+  onkeydown={(e) => e.key === "Escape" && dismiss()}
+  oncontextmenu={(e) => e.preventDefault()}
 />
 
 {#if mode === "downloads"}
   <DownloadsPopover />
+{:else if mode === "menu"}
+  <Menu items={menu} />
+{:else if mode === "palette"}
+  {#key opening}
+    <Palette />
+  {/key}
 {:else}
   <!--
   Altura de cada item (40px) e margem (6px) espelham `ITEM_HEIGHT` / `PADDING` no Rust, que

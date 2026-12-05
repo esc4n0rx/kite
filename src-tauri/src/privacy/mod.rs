@@ -5,6 +5,7 @@
 //! à parte no startup; enquanto não termina, nada é bloqueado (nunca atrasa a primeira página).
 
 pub mod lists;
+pub mod smartscreen;
 #[cfg(windows)]
 pub(crate) mod webview2;
 

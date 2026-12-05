@@ -38,7 +38,7 @@
   });
 
   /** Sobre uma foto, o texto precisa de um halo para continuar legível. */
-  const halo = $derived(wallpaper.active && "[text-shadow:0_1px_14px_rgb(0_0_0/0.55)]");
+  const halo = $derived(wallpaper.active && "[text-shadow:0_1px_14px_var(--wp-halo)]");
 </script>
 
 <!--
@@ -63,7 +63,12 @@
   >
     {time}
   </div>
-  <div class={cn("newtab-rise text-subtitle text-fg-2", halo)} style:--delay="80ms">{date}</div>
+  <div
+    class={cn("newtab-rise text-subtitle", wallpaper.active ? "text-fg" : "text-fg-2", halo)}
+    style:--delay="80ms"
+  >
+    {date}
+  </div>
 
   {#if sites.length > 0}
     <ul class="mt-10 grid max-w-xl grid-cols-4 gap-3" aria-label="Sites mais visitados">
@@ -120,7 +125,7 @@
         {#if wallpaper.active}
           <label class="flex flex-col gap-1 text-caption text-fg-2">
             <span class="flex justify-between"
-              ><span>Escurecer imagem</span><span class="tabular-nums">{wallpaper.info.dim}%</span
+              ><span>Suavizar imagem</span><span class="tabular-nums">{wallpaper.info.dim}%</span
               ></span
             >
             <input

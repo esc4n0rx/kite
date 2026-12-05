@@ -50,7 +50,8 @@ impl Tab {
     /// webview da aba fica escondida enquanto isso for verdade. Aba privada tem a página própria
     /// (webview) e uma aba com erro mostra a página de erro.
     pub fn shows_shell_page(&self) -> bool {
-        self.url.is_empty() && !self.private && self.error.is_none()
+        let blank = self.url.is_empty() && !self.private;
+        self.error.is_none() && (blank || self.url == crate::shortcuts::SETTINGS_URL)
     }
 
     /// Registra o endereço de uma navegação nova, guardando o anterior.

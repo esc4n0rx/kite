@@ -81,7 +81,7 @@ fn collect_urls(folders: &[FolderNode], bookmarks: &[Bookmark], out: &mut Vec<St
     }
 }
 
-fn bar_state<R: Runtime>(app: &AppHandle<R>) -> BarState {
+pub fn bar_state<R: Runtime>(app: &AppHandle<R>) -> BarState {
     let result = app.state::<Db>().with(|conn| {
         let tree = bookmarks::tree(conn)?;
         let mut urls = Vec::new();

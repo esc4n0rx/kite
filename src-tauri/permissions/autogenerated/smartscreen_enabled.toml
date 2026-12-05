@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-smartscreen-enabled"
+description = "Enables the smartscreen_enabled command without any pre-configured scope."
+commands.allow = ["smartscreen_enabled"]
+
+[[permission]]
+identifier = "deny-smartscreen-enabled"
+description = "Denies the smartscreen_enabled command without any pre-configured scope."
+commands.deny = ["smartscreen_enabled"]

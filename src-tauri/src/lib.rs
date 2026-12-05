@@ -1,7 +1,10 @@
 pub(crate) mod downloads;
 mod favorites;
+mod import;
 mod nav;
 mod omnibox;
+mod onboarding;
+mod popover;
 mod privacy;
 #[cfg(any(debug_assertions, feature = "bench"))]
 mod selftest;
@@ -10,6 +13,7 @@ mod shortcuts;
 mod storage;
 mod tabs;
 mod updater;
+mod vault;
 mod wallpaper;
 mod window;
 
@@ -21,33 +25,29 @@ use tauri::Manager;
 /// Início do processo (aproximado: entrada de `run`), para medir o startup.
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
-/// Argumentos padrão do wry para o WebView2 (repetidos porque `additional_browser_args` os
-/// substitui por inteiro).
-#[cfg(any(debug_assertions, feature = "bench"))]
-const DEFAULT_WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+/// Argumentos do WebView2. O padrão do wry desliga também o SmartScreen
+/// (`msSmartScreenProtection`); o Kite repete os outros dois e deixa a proteção contra phishing e
+/// malware ligada (o usuário pode desligá-la em Configurações, ver [`privacy::smartscreen`]).
+const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 
-/// Flags extras do WebView2 para **experimentos de medição** (`KITE_WEBVIEW_ARGS`). Têm de ser
-/// as mesmas em todas as webviews (elas dividem o mesmo ambiente). No produto final não há
-/// leitura de variável: só flags medidas e escolhidas ficam fixas no código.
-pub(crate) fn webview_args() -> Option<String> {
+/// Têm de ser os mesmos em todas as webviews (elas dividem o mesmo ambiente). Em builds de
+/// medição, `KITE_WEBVIEW_ARGS` acrescenta flags para experimentos; no produto final não há
+/// leitura de variável.
+pub(crate) fn webview_args() -> String {
     #[cfg(any(debug_assertions, feature = "bench"))]
+    if let Ok(extra) = std::env::var("KITE_WEBVIEW_ARGS")
+        && !extra.trim().is_empty()
     {
-        let extra = std::env::var("KITE_WEBVIEW_ARGS").ok()?;
-        let extra = extra.trim();
-        (!extra.is_empty()).then(|| format!("{DEFAULT_WEBVIEW_ARGS} {extra}"))
+        return format!("{WEBVIEW_ARGS} {}", extra.trim());
     }
-    #[cfg(not(any(debug_assertions, feature = "bench")))]
-    None
+    WEBVIEW_ARGS.to_owned()
 }
 
 /// Aplica [`webview_args`] a um builder de webview.
 pub(crate) fn with_webview_args<R: tauri::Runtime>(
     builder: tauri::webview::WebviewBuilder<R>,
 ) -> tauri::webview::WebviewBuilder<R> {
-    match webview_args() {
-        Some(args) => builder.additional_browser_args(&args),
-        None => builder,
-    }
+    builder.additional_browser_args(&webview_args())
 }
 
 /// Marca uma fase do startup (só o harness de medição registra; no produto é um no-op).
@@ -75,6 +75,7 @@ pub fn run() {
     let _ = STARTED.set(Instant::now());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Assíncrono: banco, diálogo de pasta e afins rodam fora da thread da UI.
         .register_asynchronous_uri_scheme_protocol(
             tabs::INTERNAL_SCHEME,
@@ -89,6 +90,7 @@ pub fn run() {
             storage::setup(app);
             downloads::setup(app);
             privacy::setup(app);
+            vault::setup(app);
             startup_phase("banco aberto");
             app.manage(tabs::InternalToken::generate());
             window::setup(app)?;
@@ -151,6 +153,39 @@ pub fn run() {
             favorites::bookmark_remove,
             favorites::bookmark_open,
             shortcuts::shortcut,
+            updater::about,
+            updater::update_check,
+            updater::update_install,
+            privacy::smartscreen::smartscreen_enabled,
+            privacy::smartscreen::set_smartscreen,
+            import::import_sources,
+            import::import_browser,
+            onboarding::onboarding_active,
+            onboarding::onboarding_finish,
+            vault::vault_status,
+            vault::vault_create,
+            vault::vault_unlock,
+            vault::vault_lock,
+            vault::vault_list,
+            vault::vault_reveal,
+            vault::vault_copy,
+            vault::vault_save,
+            vault::vault_delete,
+            vault::vault_import_csv,
+            vault::vault_remove_csv,
+            shortcuts::run_action,
+            shortcuts::shortcuts_list,
+            shortcuts::set_shortcut,
+            shortcuts::reset_shortcuts,
+            settings::appearance,
+            settings::set_appearance,
+            window::view::view_state,
+            omnibox::popup::overlay_dismiss,
+            popover::menu::tab_menu,
+            popover::menu::folder_menu,
+            popover::menu::menu_pick,
+            popover::palette::palette_search,
+            popover::palette::palette_run,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

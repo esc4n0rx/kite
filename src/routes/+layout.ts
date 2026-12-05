@@ -1,4 +1,4 @@
-import { applyTheme } from "$lib/theme";
+import { appearance } from "$lib/appearance.svelte";
 import { sidebar } from "$lib/sidebar.svelte";
 import { bootWindowChrome } from "$lib/windowChrome";
 
@@ -7,6 +7,5 @@ export const ssr = false;
 
 /** Antes do primeiro render: tema e material da janela, para a UI não piscar. */
 export const load = async () => {
-  applyTheme("system");
-  await Promise.all([bootWindowChrome(), sidebar.load()]);
+  await Promise.all([appearance.load(), bootWindowChrome(), sidebar.load()]);
 };
